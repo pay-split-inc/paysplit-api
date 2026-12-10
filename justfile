@@ -6,6 +6,7 @@ push message:
 # Start Postgres and Redis, then run the API and restart it on every save.
 dev:
     docker compose up -d --wait
+    docker compose exec -T db psql -qU paysplit -d paysplit < docker/local_logins.sql
     bacon server
 
 # Run every test.

@@ -18,10 +18,15 @@ use serde::Deserialize;
 
 use crate::middleware::HttpSettings;
 
+/// `SecretString` keeps passwords out of logs.
 #[derive(Debug, Deserialize)]
 pub struct Config {
-    /// `SecretString` keeps passwords out of logs.
+    /// The owner, for migrations only.
     pub database_url: SecretString,
+    /// `paysplit_app`: sees one user's rows.
+    pub database_app_url: SecretString,
+    /// `paysplit_system`: sees everyone's.
+    pub database_system_url: SecretString,
     pub redis_url: SecretString,
     pub otp_secret: SecretString,
     pub port: u16,
@@ -177,6 +182,8 @@ mod tests {
     fn required() -> Figment {
         Config::defaults()
             .merge(("database_url", "postgres://db"))
+            .merge(("database_app_url", "postgres://db"))
+            .merge(("database_system_url", "postgres://db"))
             .merge(("redis_url", "redis://cache"))
             .merge(("otp_secret", "secret"))
     }

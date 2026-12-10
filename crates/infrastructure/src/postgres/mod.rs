@@ -1,12 +1,16 @@
-//! The Postgres connection pool, and the migrations for our tables and River's.
+//! Connecting to Postgres, and the migrations for our tables and River's.
+
+mod logins;
 
 use std::time::Duration;
 
 use riverqueue::migrate::PostgresMigrator;
 use secrecy::{ExposeSecret, SecretString};
-use sqlx::postgres::PgPoolOptions;
+use sqlx::{Executor, postgres::PgPoolOptions};
 // Re-exported so `api` can name the pool without depending on sqlx.
 pub use sqlx::PgPool;
+
+pub use logins::{AppPool, LoginError, SystemPool};
 
 #[derive(Debug, thiserror::Error)]
 pub enum MigrateError {
@@ -14,11 +18,13 @@ pub enum MigrateError {
     App(#[from] sqlx::migrate::MigrateError),
     #[error("River migrations failed")]
     River(#[source] Box<dyn std::error::Error + Send + Sync>),
+    #[error("can't let the system login use River's tables")]
+    RiverAccess(#[source] sqlx::Error),
 }
 
 #[derive(Debug, Clone)]
 pub struct PoolSettings {
-    /// Shared by web requests and background jobs.
+    /// For each of the two logins.
     pub max_connections: u32,
     /// How long to wait for a free connection.
     pub acquire_timeout: Duration,
@@ -33,19 +39,18 @@ pub fn connect(url: &SecretString, settings: &PoolSettings) -> Result<PgPool, sq
         .connect_lazy(url.expose_secret())
 }
 
-/// Apply pending migrations: ours (built into the binary), then River's.
+/// Apply pending migrations: ours (built into the binary), then River's. `pool` must be
+/// logged in as the database's owner.
 pub async fn migrate(pool: &PgPool) -> Result<(), MigrateError> {
     sqlx::migrate!("../../migrations").run(pool).await?;
     PostgresMigrator::new(pool.clone())
         .migrate_up()
         .await
         .map_err(|err| MigrateError::River(Box::new(err)))?;
+    pool.execute(include_str!("river_access.sql"))
+        .await
+        .map_err(MigrateError::RiverAccess)?;
     Ok(())
-}
-
-/// Ask the database to answer. Used by the health check.
-pub async fn ping(pool: &PgPool) -> Result<(), sqlx::Error> {
-    sqlx::query("SELECT 1").execute(pool).await.map(|_| ())
 }
 
 #[cfg(test)]
@@ -71,6 +76,32 @@ mod tests {
                 .expect("from Postgres")
                 .is_unique_violation()
         );
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn only_a_verified_email_makes_a_user_active(pool: PgPool) {
+        let add = sqlx::query(ADD_USER).bind("ada@x.com");
+        add.execute(&pool).await.expect("added");
+        let status: String = sqlx::query_scalar("SELECT status FROM users")
+            .fetch_one(&pool)
+            .await
+            .expect("one user");
+        assert_eq!(status, "pending");
+
+        for (change, allowed) in [
+            ("status = 'active'", false),
+            ("email_verified_at = now()", false), // still pending
+            ("status = 'suspended'", true),
+            ("status = 'pending'", true),
+            ("status = 'active', email_verified_at = now()", true),
+            ("email_verified_at = NULL", false), // still active
+            ("status = 'suspended'", true),
+            ("status = 'pending'", false), // already verified
+        ] {
+            let change_user = sqlx::AssertSqlSafe(format!("UPDATE users SET {change}"));
+            let changed = sqlx::query(change_user).execute(&pool).await;
+            assert_eq!(changed.is_ok(), allowed, "{change}");
+        }
     }
 
     #[sqlx::test(migrations = "../../migrations")]

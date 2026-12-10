@@ -1,11 +1,13 @@
 //! Background jobs, run by River. Jobs are rows in Postgres, so they survive a restart.
 
+pub mod email;
+
 use std::time::Duration;
 
 use riverqueue::QueueConfig;
 pub use riverqueue::{Client, Error, Workers};
 
-use crate::postgres::PgPool;
+use crate::postgres::SystemPool;
 
 #[derive(Debug, Clone)]
 pub struct JobSettings {
@@ -17,8 +19,12 @@ pub struct JobSettings {
 
 /// Build the client that adds jobs, and runs them once it's started.
 /// River needs at least one kind of job in `workers`.
-pub fn client(pool: PgPool, workers: Workers, settings: &JobSettings) -> Result<Client, Error> {
-    Client::builder(pool)
+pub fn client(
+    pool: &SystemPool,
+    workers: Workers,
+    settings: &JobSettings,
+) -> Result<Client, Error> {
+    Client::builder(pool.pool().clone())
         .workers(workers)
         .queue("default", QueueConfig::new(settings.max_workers))
         .soft_stop_timeout(settings.stop_timeout)
@@ -33,7 +39,7 @@ mod tests {
     use serde::{Deserialize, Serialize};
 
     use super::{JobSettings, Workers, client};
-    use crate::postgres::{self, PgPool};
+    use crate::postgres::{self, PgPool, SystemPool};
 
     #[derive(Clone, Debug, Deserialize, JobArgs, Serialize)]
     #[river(kind = "greet")]
@@ -61,7 +67,8 @@ mod tests {
             max_workers: 5,
             stop_timeout: Duration::from_secs(10),
         };
-        let client = client(pool.clone(), workers, &settings).expect("valid client");
+        let system = SystemPool::for_tests(&pool).await;
+        let client = client(&system, workers, &settings).expect("valid client");
 
         client.insert(ada()).await.expect("inserted");
         let mut running = client.start().expect("started");

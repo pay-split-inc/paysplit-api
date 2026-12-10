@@ -62,14 +62,12 @@ mod tests {
     use std::time::SystemTime;
 
     use super::{Attempt, Duration, RateLimiter};
-    use crate::redis::connect;
+    use crate::redis::{RedisSettings, connect, connect_for_tests};
 
     const MINUTE: Duration = Duration::from_secs(60);
 
     fn limiter() -> RateLimiter {
-        let url =
-            std::env::var("TEST_REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6381".to_owned());
-        RateLimiter::new(connect(&url.into()).expect("valid URL"))
+        RateLimiter::new(connect_for_tests())
     }
 
     /// A key no other test, or earlier run, has used.
@@ -118,7 +116,8 @@ mod tests {
 
     #[tokio::test]
     async fn reports_an_error_when_redis_is_down() {
-        let nothing_there = connect(&"redis://127.0.0.1:1".into()).expect("valid URL");
+        let nothing_there =
+            connect(&"redis://127.0.0.1:1".into(), &RedisSettings::FOR_TESTS).expect("valid URL");
         let limiter = RateLimiter::new(nothing_there);
 
         assert!(limiter.hit("any", 1, MINUTE).await.is_err());

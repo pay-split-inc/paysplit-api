@@ -1,6 +1,17 @@
 //! Settings, read once at startup from environment variables (or `.env` locally).
+//!
+//! To add one: a field on `Config`, a line in `defaults` unless it's required, and a
+//! line in `.env.example`.
 
-use figment::{Figment, providers::Env};
+use std::time::Duration;
+
+use figment::{
+    Figment,
+    providers::{Env, Serialized},
+};
+use infrastructure::{
+    jobs::JobSettings, lockout::LockoutPolicy, postgres::PoolSettings, redis::RedisSettings,
+};
 use secrecy::SecretString;
 use serde::Deserialize;
 
@@ -9,29 +20,176 @@ pub struct Config {
     /// `SecretString` keeps passwords out of logs.
     pub database_url: SecretString,
     pub redis_url: SecretString,
-    #[serde(default = "default_port")]
     pub port: u16,
-    #[serde(default)]
     pub log_format: LogFormat,
+
+    pub database_max_connections: u32,
+    #[serde(with = "humantime_serde")]
+    pub database_acquire_timeout: Duration,
+
+    #[serde(with = "humantime_serde")]
+    pub redis_connect_timeout: Duration,
+    #[serde(with = "humantime_serde")]
+    pub redis_response_timeout: Duration,
+    pub redis_retries: usize,
+
+    pub jobs_max_workers: usize,
+    #[serde(with = "humantime_serde")]
+    pub jobs_stop_timeout: Duration,
+
+    pub lockout_max_failures: u32,
+    #[serde(with = "humantime_serde")]
+    pub lockout_window: Duration,
+    #[serde(with = "humantime_serde")]
+    pub lockout_first_lock: Duration,
+    #[serde(with = "humantime_serde")]
+    pub lockout_longest_lock: Duration,
+    #[serde(with = "humantime_serde")]
+    pub lockout_memory: Duration,
 }
 
-#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LogFormat {
-    #[default]
     Text,
     Json,
 }
 
-fn default_port() -> u16 {
-    8090
+impl Config {
+    /// What each setting is when the environment doesn't say.
+    /// Not `.merge((name, value))`: that would beat the environment.
+    #[must_use]
+    pub fn defaults() -> Figment {
+        Figment::new()
+            .merge(Serialized::default("port", 8090))
+            .merge(Serialized::default("log_format", "text"))
+            .merge(Serialized::default("database_max_connections", 10))
+            .merge(Serialized::default("database_acquire_timeout", "3s"))
+            .merge(Serialized::default("redis_connect_timeout", "2s"))
+            .merge(Serialized::default("redis_response_timeout", "2s"))
+            .merge(Serialized::default("redis_retries", 1))
+            .merge(Serialized::default("jobs_max_workers", 5))
+            .merge(Serialized::default("jobs_stop_timeout", "10s"))
+            .merge(Serialized::default("lockout_max_failures", 5))
+            .merge(Serialized::default("lockout_window", "15m"))
+            .merge(Serialized::default("lockout_first_lock", "15m"))
+            .merge(Serialized::default("lockout_longest_lock", "24h"))
+            .merge(Serialized::default("lockout_memory", "48h"))
+    }
+
+    pub fn load() -> Result<Self, Box<figment::Error>> {
+        Self::from_figment(&Self::defaults().merge(Env::raw()))
+    }
+
+    pub fn from_figment(figment: &Figment) -> Result<Self, Box<figment::Error>> {
+        figment.extract().map_err(Box::new)
+    }
+
+    #[must_use]
+    pub fn pool(&self) -> PoolSettings {
+        PoolSettings {
+            max_connections: self.database_max_connections,
+            acquire_timeout: self.database_acquire_timeout,
+        }
+    }
+
+    #[must_use]
+    pub fn redis(&self) -> RedisSettings {
+        RedisSettings {
+            connect_timeout: self.redis_connect_timeout,
+            response_timeout: self.redis_response_timeout,
+            retries: self.redis_retries,
+        }
+    }
+
+    #[must_use]
+    pub fn jobs(&self) -> JobSettings {
+        JobSettings {
+            max_workers: self.jobs_max_workers,
+            stop_timeout: self.jobs_stop_timeout,
+        }
+    }
+
+    #[must_use]
+    pub fn lockout(&self) -> LockoutPolicy {
+        LockoutPolicy {
+            max_failures: self.lockout_max_failures,
+            window: self.lockout_window,
+            first_lock: self.lockout_first_lock,
+            longest_lock: self.lockout_longest_lock,
+            memory: self.lockout_memory,
+        }
+    }
 }
 
-impl Config {
-    pub fn load() -> Result<Self, Box<figment::Error>> {
-        Figment::new()
-            .merge(Env::raw().only(&["DATABASE_URL", "REDIS_URL", "PORT", "LOG_FORMAT"]))
-            .extract()
-            .map_err(Box::new)
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::{Config, Duration, Env, Figment};
+
+    /// `.env.example`, with the commented-out settings switched on.
+    fn example() -> BTreeMap<String, String> {
+        include_str!("../../../.env.example")
+            .lines()
+            .filter_map(|line| line.trim_start_matches("# ").split_once('='))
+            .map(|(name, value)| (name.to_lowercase(), value.to_owned()))
+            .collect()
+    }
+
+    fn required() -> Figment {
+        Config::defaults()
+            .merge(("database_url", "postgres://db"))
+            .merge(("redis_url", "redis://cache"))
+    }
+
+    #[test]
+    fn the_defaults_are_valid() {
+        let config = Config::from_figment(&required()).expect("valid");
+        assert_eq!(config.lockout_max_failures, 5);
+        assert_eq!(config.lockout_window, Duration::from_mins(15));
+    }
+
+    #[test]
+    fn the_environment_beats_a_default() {
+        // Cargo sets this variable for every test; pretend it's one of ours.
+        let env = Env::raw().map(|name| {
+            if name == "CARGO_PKG_VERSION_MAJOR" {
+                "lockout_max_failures".into()
+            } else {
+                name.into()
+            }
+        });
+        let cargos: u32 = env!("CARGO_PKG_VERSION_MAJOR").parse().expect("number");
+
+        let config = Config::from_figment(&required().merge(env)).expect("valid");
+        assert_ne!(cargos, 5, "must differ from the default");
+        assert_eq!(config.lockout_max_failures, cargos);
+    }
+
+    #[test]
+    fn a_required_setting_must_be_there() {
+        assert!(Config::from_figment(&Config::defaults()).is_err());
+    }
+
+    #[test]
+    fn a_duration_needs_a_unit() {
+        let settings = required().merge(("lockout_window", 15));
+        assert!(Config::from_figment(&settings).is_err());
+    }
+
+    #[test]
+    fn the_example_file_shows_every_default() {
+        let example = example();
+        let defaults: BTreeMap<String, figment::value::Value> =
+            Config::defaults().extract().expect("defaults");
+
+        for (name, value) in defaults {
+            let value = value
+                .as_str()
+                .map(str::to_owned)
+                .or_else(|| value.to_i128().map(|n| n.to_string()));
+            assert_eq!(example.get(&name), value.as_ref(), "{name}");
+        }
     }
 }

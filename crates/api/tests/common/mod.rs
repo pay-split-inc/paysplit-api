@@ -1,28 +1,48 @@
 //! Helpers for the API tests.
 #![allow(dead_code, reason = "each test file uses a different subset")]
 
-use api::AppState;
+use api::{AppState, config::Config};
 use axum::{
     Router,
     body::{Body, to_bytes},
     http::{Request, StatusCode},
 };
 use infrastructure::{
+    lockout::Lockout,
     postgres::{self, PgPool},
-    redis::{self, RateLimiter},
+    rate_limit::RateLimiter,
+    redis,
 };
 use serde_json::{Value, json};
 use tower::ServiceExt; // `.oneshot()`: one request, no real server
 
 pub fn app(pool: PgPool) -> Router {
-    let redis = redis::connect(&"redis://127.0.0.1:6381".into()).expect("valid URL");
-    let limiter = RateLimiter::new(redis);
-    api::app(AppState { pool, limiter })
+    let config = config();
+    let redis = redis::connect(&config.redis_url, &config.redis()).expect("valid URL");
+    api::app(AppState {
+        pool,
+        limiter: RateLimiter::new(redis.clone()),
+        lockout: Lockout::new(redis, config.lockout()).expect("valid policy"),
+    })
+}
+
+/// The default settings.
+fn config() -> Config {
+    let redis_url =
+        std::env::var("TEST_REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6381".to_owned());
+    let settings = Config::defaults()
+        .merge(("database_url", "unused: tests bring their own pool"))
+        .merge(("redis_url", redis_url));
+    Config::from_figment(&settings).expect("valid settings")
 }
 
 /// Nothing listens on port 1, so this database is always down.
 pub fn unreachable_pool() -> PgPool {
-    postgres::connect(&"postgres://nobody:x@127.0.0.1:1/none".into()).expect("valid URL")
+    postgres::connect(
+        &"postgres://nobody:x@127.0.0.1:1/none".into(),
+        &config().pool(),
+    )
+    .expect("valid URL")
 }
 
 pub async fn send(app: Router, method: &str, path: &str) -> (StatusCode, Value) {

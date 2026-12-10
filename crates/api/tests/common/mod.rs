@@ -11,7 +11,7 @@ use axum::{
 use infrastructure::{
     lockout::Lockout,
     otp::RedisOtpStore,
-    postgres::{self, PgPool},
+    postgres::{self, AppPool, PgPool, SystemPool},
     rate_limit::RateLimiter,
     redis,
 };
@@ -22,7 +22,8 @@ pub fn app(pool: PgPool) -> Router {
     let config = config();
     let redis = redis::connect(&config.redis_url, &config.redis()).expect("valid URL");
     let state = AppState {
-        pool,
+        db: AppPool::new(pool.clone()),
+        system: SystemPool::new(pool),
         limiter: RateLimiter::new(redis.clone()),
         lockout: Lockout::new(redis.clone(), config.lockout()).expect("valid policy"),
         otps: RedisOtpStore::new(redis, config.otp()).expect("valid settings"),
@@ -36,6 +37,8 @@ fn config() -> Config {
         std::env::var("TEST_REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6381".to_owned());
     let settings = Config::defaults()
         .merge(("database_url", "unused: tests bring their own pool"))
+        .merge(("database_app_url", "unused"))
+        .merge(("database_system_url", "unused"))
         .merge(("redis_url", redis_url))
         .merge(("otp_secret", "a test secret of thirty-two chars!!"));
     Config::from_figment(&settings).expect("valid settings")

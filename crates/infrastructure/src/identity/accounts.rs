@@ -15,18 +15,18 @@ use crate::{
         Client,
         email::{SendAccountExists, SendVerificationCode},
     },
-    postgres::PgPool,
+    postgres::SystemPool,
 };
 
 #[derive(Clone)]
 pub struct PostgresAccounts {
-    pool: PgPool,
+    pool: SystemPool,
     jobs: Client,
 }
 
 impl PostgresAccounts {
     #[must_use]
-    pub fn new(pool: PgPool, jobs: Client) -> Self {
+    pub fn new(pool: SystemPool, jobs: Client) -> Self {
         Self { pool, jobs }
     }
 }
@@ -44,7 +44,7 @@ impl Accounts for PostgresAccounts {
         password: &PasswordHash,
         caller: &Caller,
     ) -> Result<(), Unavailable> {
-        let mut tx = riverqueue::database::begin_postgres(&self.pool)
+        let mut tx = riverqueue::database::begin_postgres(self.pool.pool())
             .await
             .map_err(Unavailable::new)?;
 
@@ -141,13 +141,14 @@ mod tests {
     use crate::{
         identity::{Argon2Hasher, passwords::FOR_TESTS},
         jobs::Client,
-        postgres::{self, PgPool},
+        postgres::{self, PgPool, SystemPool},
     };
 
     async fn accounts(pool: &PgPool) -> PostgresAccounts {
         postgres::migrate(pool).await.expect("migrations");
-        let jobs = Client::builder(pool.clone()).build().expect("valid client");
-        PostgresAccounts::new(pool.clone(), jobs)
+        let system = SystemPool::for_tests(pool).await;
+        let jobs = Client::builder(system.pool().clone()).build();
+        PostgresAccounts::new(system, jobs.expect("valid client"))
     }
 
     fn ada(first_name: &str) -> NewAccount {

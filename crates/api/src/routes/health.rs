@@ -1,5 +1,4 @@
 use axum::{Json, extract::State};
-use infrastructure::postgres;
 use serde::Serialize;
 
 use crate::{AppState, error::ApiError};
@@ -11,7 +10,9 @@ pub struct Health {
 
 /// `GET /healthz`: can we reach the database?
 pub async fn check(State(state): State<AppState>) -> Result<Json<Health>, ApiError> {
-    postgres::ping(&state.pool)
+    state
+        .db
+        .ping()
         .await
         .map_err(|err| ApiError::DbUnavailable(Box::new(err)))?;
 

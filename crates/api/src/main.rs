@@ -5,7 +5,11 @@ use std::net::{Ipv4Addr, SocketAddr};
 use anyhow::Context;
 use api::{AppState, config::Config, telemetry};
 use infrastructure::{
-    lockout::Lockout, otp::RedisOtpStore, postgres, rate_limit::RateLimiter, redis,
+    lockout::Lockout,
+    otp::RedisOtpStore,
+    postgres::{self, AppPool, SystemPool},
+    rate_limit::RateLimiter,
+    redis,
 };
 use tokio::{net::TcpListener, signal};
 
@@ -16,9 +20,20 @@ async fn main() -> anyhow::Result<()> {
     let config = Config::load().context("invalid settings")?;
     telemetry::init(config.log_format);
 
-    let pool =
+    let owner =
         postgres::connect(&config.database_url, &config.pool()).context("invalid DATABASE_URL")?;
-    postgres::migrate(&pool).await.context("migrating")?;
+    postgres::migrate(&owner).await.context("migrating")?;
+    owner.close().await;
+
+    let db = postgres::connect(&config.database_app_url, &config.pool())
+        .map(AppPool::new)
+        .context("invalid DATABASE_APP_URL")?;
+    db.check().await.context("DATABASE_APP_URL")?;
+    let system = postgres::connect(&config.database_system_url, &config.pool())
+        .map(SystemPool::new)
+        .context("invalid DATABASE_SYSTEM_URL")?;
+    system.check().await.context("DATABASE_SYSTEM_URL")?;
+
     let redis = redis::connect(&config.redis_url, &config.redis()).context("invalid REDIS_URL")?;
     let lockout = Lockout::new(redis.clone(), config.lockout()).context("invalid LOCKOUT_*")?;
     let otps = RedisOtpStore::new(redis.clone(), config.otp()).context("invalid OTP_*")?;
@@ -30,7 +45,8 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!(%addr, "listening");
 
     let state = AppState {
-        pool,
+        db,
+        system,
         limiter: RateLimiter::new(redis),
         lockout,
         otps,

@@ -8,7 +8,10 @@ pub mod telemetry;
 
 use axum::Router;
 use infrastructure::{
-    lockout::Lockout, otp::RedisOtpStore, postgres::PgPool, rate_limit::RateLimiter,
+    lockout::Lockout,
+    otp::RedisOtpStore,
+    postgres::{AppPool, SystemPool},
+    rate_limit::RateLimiter,
 };
 
 use crate::{error::ApiError, middleware::HttpSettings};
@@ -16,7 +19,8 @@ use crate::{error::ApiError, middleware::HttpSettings};
 /// Everything handlers need. Cloned per request, so fields must be cheap to clone.
 #[derive(Debug, Clone)]
 pub struct AppState {
-    pub pool: PgPool,
+    pub db: AppPool,
+    pub system: SystemPool,
     pub limiter: RateLimiter,
     pub lockout: Lockout,
     pub otps: RedisOtpStore,

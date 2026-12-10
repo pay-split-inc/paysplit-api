@@ -3,3 +3,4 @@
 pub mod jobs;
 pub mod postgres;
 pub mod redis;
+pub mod rate_limit;

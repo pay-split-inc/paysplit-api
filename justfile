@@ -1,6 +1,6 @@
 push message:
     git add .
-    git commit -m "{{message}}"
+    git commit -m "{{message}}" -m "Co-authored-by:Ositadinma Divine <ositadinmadivine61@gmail.com>"
     git push origin staging
 
 # Start Postgres and Redis, then run the API and restart it on every save.
@@ -17,3 +17,4 @@ test:
 check:
     cargo fmt --all --check
     cargo clippy --workspace --all-targets
+

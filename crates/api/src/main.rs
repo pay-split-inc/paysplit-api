@@ -51,7 +51,10 @@ async fn main() -> anyhow::Result<()> {
         lockout,
         otps,
     };
-    axum::serve(listener, api::app(state, config.http()))
+    let app = api::app(state, config.http());
+    // Handlers can see the address each connection comes from.
+    let app = app.into_make_service_with_connect_info::<SocketAddr>();
+    axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await
         .context("server error")

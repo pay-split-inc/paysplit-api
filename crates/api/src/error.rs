@@ -19,6 +19,10 @@ pub enum ApiError {
     DbUnavailable(#[source] BoxError),
     #[error("request body too large")]
     PayloadTooLarge,
+    #[error("request body isn't JSON")]
+    NotJson,
+    #[error("request body can't be understood")]
+    InvalidBody,
     #[error("the handler took too long")]
     TimedOut,
     #[error("unexpected error")]
@@ -54,6 +58,16 @@ impl IntoResponse for ApiError {
                 StatusCode::PAYLOAD_TOO_LARGE,
                 "payload_too_large",
                 "The request is too large.",
+            ),
+            Self::NotJson => (
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "unsupported_media_type",
+                "Send JSON, with `Content-Type: application/json`.",
+            ),
+            Self::InvalidBody => (
+                StatusCode::BAD_REQUEST,
+                "invalid_body",
+                "The request isn't valid JSON, or has the wrong fields.",
             ),
             Self::TimedOut => (
                 StatusCode::SERVICE_UNAVAILABLE,

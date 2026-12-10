@@ -2,3 +2,18 @@ push message:
     git add .
     git commit -m "{{message}}"
     git push origin staging
+
+# Start Postgres and Redis, then run the API and restart it on every save.
+dev:
+    docker compose up -d --wait
+    bacon server
+
+# Run every test.
+test:
+    docker compose up -d --wait
+    cargo test --workspace
+
+# Format check and lints.
+check:
+    cargo fmt --all --check
+    cargo clippy --workspace --all-targets

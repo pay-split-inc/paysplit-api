@@ -50,9 +50,10 @@ tokio = { version = "1.54", features = [
     "signal",
     "time",
 ] }
-tower-http = { version = "0.7", features = ["trace"] }
+tower-http = { version = "0.7", features = ["catch-panic", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+uuid = { version = "1.29", features = ["v4"] }
 
 # tests
 jsonschema = { version = "0.65", default-features = false }

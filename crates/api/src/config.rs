@@ -15,6 +15,8 @@ use infrastructure::{
 use secrecy::SecretString;
 use serde::Deserialize;
 
+use crate::middleware::HttpSettings;
+
 #[derive(Debug, Deserialize)]
 pub struct Config {
     /// `SecretString` keeps passwords out of logs.
@@ -22,6 +24,10 @@ pub struct Config {
     pub redis_url: SecretString,
     pub port: u16,
     pub log_format: LogFormat,
+
+    #[serde(with = "humantime_serde")]
+    pub request_timeout: Duration,
+    pub max_body_bytes: usize,
 
     pub database_max_connections: u32,
     #[serde(with = "humantime_serde")]
@@ -63,6 +69,8 @@ impl Config {
         Figment::new()
             .merge(Serialized::default("port", 8090))
             .merge(Serialized::default("log_format", "text"))
+            .merge(Serialized::default("request_timeout", "15s"))
+            .merge(Serialized::default("max_body_bytes", 65_536))
             .merge(Serialized::default("database_max_connections", 10))
             .merge(Serialized::default("database_acquire_timeout", "3s"))
             .merge(Serialized::default("redis_connect_timeout", "2s"))
@@ -83,6 +91,14 @@ impl Config {
 
     pub fn from_figment(figment: &Figment) -> Result<Self, Box<figment::Error>> {
         figment.extract().map_err(Box::new)
+    }
+
+    #[must_use]
+    pub fn http(&self) -> HttpSettings {
+        HttpSettings {
+            request_timeout: self.request_timeout,
+            max_body_bytes: self.max_body_bytes,
+        }
     }
 
     #[must_use]

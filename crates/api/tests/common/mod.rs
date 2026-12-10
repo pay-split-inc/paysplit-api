@@ -6,6 +6,7 @@ use axum::{
     Router,
     body::{Body, to_bytes},
     http::{Request, StatusCode},
+    response::Response,
 };
 use infrastructure::{
     lockout::Lockout,
@@ -19,11 +20,12 @@ use tower::ServiceExt; // `.oneshot()`: one request, no real server
 pub fn app(pool: PgPool) -> Router {
     let config = config();
     let redis = redis::connect(&config.redis_url, &config.redis()).expect("valid URL");
-    api::app(AppState {
+    let state = AppState {
         pool,
         limiter: RateLimiter::new(redis.clone()),
         lockout: Lockout::new(redis, config.lockout()).expect("valid policy"),
-    })
+    };
+    api::app(state, config.http())
 }
 
 /// The default settings.
@@ -51,7 +53,10 @@ pub async fn send(app: Router, method: &str, path: &str) -> (StatusCode, Value) 
         .uri(path)
         .body(Body::empty())
         .expect("valid request");
-    let response = app.oneshot(request).await.expect("never fails");
+    read(app.oneshot(request).await.expect("never fails")).await
+}
+
+pub async fn read(response: Response) -> (StatusCode, Value) {
     let status = response.status();
     let bytes = to_bytes(response.into_body(), usize::MAX)
         .await

@@ -1,5 +1,7 @@
 //! Background jobs, run by River. Jobs are rows in Postgres, so they survive a restart.
 
+pub mod email;
+
 use std::time::Duration;
 
 use riverqueue::QueueConfig;

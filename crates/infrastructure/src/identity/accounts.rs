@@ -1,0 +1,298 @@
+use application::{
+    Unavailable,
+    identity::{
+        Caller,
+        sign_up::{Accounts, NewAccount, PasswordHash},
+    },
+};
+use domain::identity::UserId;
+use secrecy::ExposeSecret;
+use uuid::Uuid;
+
+use super::events::record_anonymous;
+use crate::{
+    jobs::{
+        Client,
+        email::{SendAccountExists, SendVerificationCode},
+    },
+    postgres::PgPool,
+};
+
+#[derive(Clone)]
+pub struct PostgresAccounts {
+    pool: PgPool,
+    jobs: Client,
+}
+
+impl PostgresAccounts {
+    #[must_use]
+    pub fn new(pool: PgPool, jobs: Client) -> Self {
+        Self { pool, jobs }
+    }
+}
+
+impl std::fmt::Debug for PostgresAccounts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PostgresAccounts")
+    }
+}
+
+impl Accounts for PostgresAccounts {
+    async fn register(
+        &self,
+        account: &NewAccount,
+        password: &PasswordHash,
+        caller: &Caller,
+    ) -> Result<(), Unavailable> {
+        let mut tx = riverqueue::database::begin_postgres(&self.pool)
+            .await
+            .map_err(Unavailable::new)?;
+
+        // One statement, so two sign-ups at the same moment can't both add the account.
+        // It returns no id when the address already has a verified account.
+        let id: Option<Uuid> = sqlx::query_scalar(
+            "INSERT INTO users (email, first_name, last_name) VALUES ($1, $2, $3)
+             ON CONFLICT (email) DO UPDATE
+                SET first_name = excluded.first_name,
+                    last_name = excluded.last_name,
+                    updated_at = now()
+                WHERE users.email_verified_at IS NULL AND users.status = 'active'
+             RETURNING id",
+        )
+        .bind(account.email.as_str())
+        .bind(account.first_name.as_str())
+        .bind(account.last_name.as_str())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(Unavailable::new)?;
+
+        if let Some(id) = id {
+            sqlx::query(
+                "INSERT INTO user_credentials (user_id, password_hash) VALUES ($1, $2)
+                 ON CONFLICT (user_id) DO UPDATE
+                    SET password_hash = excluded.password_hash, changed_at = now()",
+            )
+            .bind(id)
+            .bind(password.0.expose_secret())
+            .execute(&mut *tx)
+            .await
+            .map_err(Unavailable::new)?;
+
+            record_anonymous(
+                &mut tx,
+                "registration_started",
+                "success",
+                UserId(id),
+                &account.email,
+                caller,
+            )
+            .await
+            .map_err(Unavailable::new)?;
+
+            self.jobs
+                .insert(SendVerificationCode { user_id: id })
+                .tx(&mut tx)
+                .await
+                .map_err(Unavailable::new)?;
+        } else {
+            self.tell_owner(&mut tx, account).await?;
+        }
+
+        tx.commit().await.map_err(Unavailable::new)
+    }
+}
+
+impl PostgresAccounts {
+    /// Email the owner of an address that's already taken, unless they're suspended.
+    async fn tell_owner(
+        &self,
+        tx: &mut sqlx::Transaction<'static, sqlx::Postgres>,
+        account: &NewAccount,
+    ) -> Result<(), Unavailable> {
+        let owner: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM users WHERE email = $1 AND status = 'active'")
+                .bind(account.email.as_str())
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(Unavailable::new)?;
+
+        if let Some(user_id) = owner {
+            self.jobs
+                .insert(SendAccountExists { user_id })
+                .tx(&mut *tx)
+                .await
+                .map_err(Unavailable::new)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use application::identity::{
+        Caller,
+        sign_up::{Accounts, NewAccount, PasswordHash, sign_up},
+    };
+    use domain::identity::{Email, PasswordPolicy, PersonName};
+    use sqlx::Row;
+    use uuid::Uuid;
+
+    use super::PostgresAccounts;
+    use crate::{
+        identity::{Argon2Hasher, passwords::FOR_TESTS},
+        jobs::Client,
+        postgres::{self, PgPool},
+    };
+
+    async fn accounts(pool: &PgPool) -> PostgresAccounts {
+        postgres::migrate(pool).await.expect("migrations");
+        let jobs = Client::builder(pool.clone()).build().expect("valid client");
+        PostgresAccounts::new(pool.clone(), jobs)
+    }
+
+    fn ada(first_name: &str) -> NewAccount {
+        NewAccount {
+            email: Email::parse("ada@x.com").expect("valid"),
+            first_name: PersonName::parse(first_name).expect("valid"),
+            last_name: PersonName::parse("Obi").expect("valid"),
+        }
+    }
+
+    fn hash(name: &str) -> PasswordHash {
+        PasswordHash(format!("$argon2id${name}").into())
+    }
+
+    fn caller() -> Caller {
+        Caller {
+            ip: Some([127, 0, 0, 1].into()),
+            user_agent: Some("x".repeat(600)),
+            request_id: Uuid::new_v4(),
+        }
+    }
+
+    /// (first name, password hash) of every user.
+    async fn users(pool: &PgPool) -> Vec<(String, String)> {
+        sqlx::query_as(
+            "SELECT first_name, password_hash FROM users JOIN user_credentials ON id = user_id",
+        )
+        .fetch_all(pool)
+        .await
+        .expect("users")
+    }
+
+    async fn jobs(pool: &PgPool) -> Vec<String> {
+        sqlx::query_scalar("SELECT kind FROM river_job ORDER BY id")
+            .fetch_all(pool)
+            .await
+            .expect("jobs")
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn signing_up_saves_everything_at_once(pool: PgPool) {
+        let accounts = accounts(&pool).await;
+        let hasher = Argon2Hasher::new(&FOR_TESTS).expect("valid");
+        let account = ada("Ada");
+        let policy = PasswordPolicy { min_characters: 12 };
+        let password = policy.accept("plum-tiger-90".into(), &account.email);
+
+        sign_up(
+            &accounts,
+            &hasher,
+            &account,
+            &password.expect("good"),
+            &caller(),
+        )
+        .await
+        .expect("signed up");
+
+        let users = users(&pool).await;
+        assert_eq!(users[0].0, "Ada");
+        assert!(users[0].1.starts_with("$argon2id$"));
+        assert_eq!(jobs(&pool).await, ["send_verification_code"]);
+
+        let event = sqlx::query("SELECT event_type, identifier_masked FROM auth_events")
+            .fetch_one(&pool)
+            .await
+            .expect("one event");
+        assert_eq!(event.get::<String, _>(0), "registration_started");
+        assert_eq!(event.get::<String, _>(1), "a***@x.com");
+
+        let args: String = sqlx::query_scalar("SELECT args::text FROM river_job")
+            .fetch_one(&pool)
+            .await
+            .expect("one job");
+        assert!(args.contains("user_id") && !args.contains('@'), "{args}");
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn signing_up_again_before_verifying_keeps_the_newest_details(pool: PgPool) {
+        let accounts = accounts(&pool).await;
+        for name in ["Old", "New"] {
+            let registered = accounts.register(&ada(name), &hash(name), &caller()).await;
+            registered.expect("registered");
+        }
+
+        let newest = ("New".to_owned(), "$argon2id$New".to_owned());
+        assert_eq!(users(&pool).await, [newest]);
+        assert_eq!(jobs(&pool).await.len(), 2);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn a_verified_or_suspended_account_cannot_be_taken_over(pool: PgPool) {
+        let accounts = accounts(&pool).await;
+        let owner = accounts
+            .register(&ada("Owner"), &hash("Owner"), &caller())
+            .await;
+        owner.expect("registered");
+
+        for (state, expected_job) in [
+            ("email_verified_at = now()", Some("send_account_exists")),
+            ("status = 'suspended', email_verified_at = NULL", None),
+        ] {
+            let change = sqlx::AssertSqlSafe(format!("UPDATE users SET {state}"));
+            sqlx::query(change).execute(&pool).await.expect("changed");
+            let clear = sqlx::query("DELETE FROM river_job").execute(&pool).await;
+            clear.expect("cleared");
+
+            let thief = accounts
+                .register(&ada("Thief"), &hash("Thief"), &caller())
+                .await;
+            thief.expect("looks the same as success");
+
+            assert_eq!(users(&pool).await[0].0, "Owner");
+            assert_eq!(users(&pool).await[0].1, "$argon2id$Owner");
+            assert_eq!(jobs(&pool).await, Vec::from_iter(expected_job));
+        }
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn signing_up_twice_at_the_same_moment_makes_one_account(pool: PgPool) {
+        let accounts = accounts(&pool).await;
+        let (account, hash, caller) = (ada("Ada"), hash("Ada"), caller());
+
+        let (first, second) = tokio::join!(
+            accounts.register(&account, &hash, &caller),
+            accounts.register(&account, &hash, &caller),
+        );
+
+        first.expect("registered");
+        second.expect("registered");
+        assert_eq!(users(&pool).await.len(), 1);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn nothing_is_saved_if_any_part_fails(pool: PgPool) {
+        let accounts = accounts(&pool).await;
+        let drop = sqlx::query("DROP TABLE river_job CASCADE")
+            .execute(&pool)
+            .await;
+        drop.expect("dropped");
+
+        let registered = accounts
+            .register(&ada("Ada"), &hash("Ada"), &caller())
+            .await;
+
+        assert!(registered.is_err());
+        assert_eq!(users(&pool).await, []);
+    }
+}

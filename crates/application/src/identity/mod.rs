@@ -1,3 +1,16 @@
 //! Use cases for users, admins and sessions.
 
+use std::net::IpAddr;
+
+use uuid::Uuid;
+
 pub mod otp;
+pub mod sign_up;
+
+/// Where a request came from, for the history of who did what.
+#[derive(Debug, Clone)]
+pub struct Caller {
+    pub ip: Option<IpAddr>,
+    pub user_agent: Option<String>,
+    pub request_id: Uuid,
+}

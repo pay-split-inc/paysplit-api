@@ -38,6 +38,11 @@ pub(crate) fn private_key(prefix: &str, action: &str, subject: &str) -> String {
     format!("{prefix}:{action}:{}", hex::encode(Sha256::digest(subject)))
 }
 
+/// Redis counts time in milliseconds.
+pub(crate) fn millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
 #[cfg(test)]
 impl RedisSettings {
     pub(crate) const FOR_TESTS: Self = Self {

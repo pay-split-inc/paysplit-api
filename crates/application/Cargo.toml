@@ -11,3 +11,5 @@ workspace = true
 
 [dependencies]
 domain = { workspace = true }
+secrecy = { workspace = true }
+thiserror = { workspace = true }

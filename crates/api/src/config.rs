@@ -10,7 +10,8 @@ use figment::{
     providers::{Env, Serialized},
 };
 use infrastructure::{
-    jobs::JobSettings, lockout::LockoutPolicy, postgres::PoolSettings, redis::RedisSettings,
+    jobs::JobSettings, lockout::LockoutPolicy, otp::OtpSettings, postgres::PoolSettings,
+    redis::RedisSettings,
 };
 use secrecy::SecretString;
 use serde::Deserialize;
@@ -22,6 +23,7 @@ pub struct Config {
     /// `SecretString` keeps passwords out of logs.
     pub database_url: SecretString,
     pub redis_url: SecretString,
+    pub otp_secret: SecretString,
     pub port: u16,
     pub log_format: LogFormat,
 
@@ -52,6 +54,12 @@ pub struct Config {
     pub lockout_longest_lock: Duration,
     #[serde(with = "humantime_serde")]
     pub lockout_memory: Duration,
+
+    #[serde(with = "humantime_serde")]
+    pub otp_lifetime: Duration,
+    pub otp_max_tries: u32,
+    #[serde(with = "humantime_serde")]
+    pub otp_resend_after: Duration,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -83,6 +91,9 @@ impl Config {
             .merge(Serialized::default("lockout_first_lock", "15m"))
             .merge(Serialized::default("lockout_longest_lock", "24h"))
             .merge(Serialized::default("lockout_memory", "48h"))
+            .merge(Serialized::default("otp_lifetime", "10m"))
+            .merge(Serialized::default("otp_max_tries", 5))
+            .merge(Serialized::default("otp_resend_after", "60s"))
     }
 
     pub fn load() -> Result<Self, Box<figment::Error>> {
@@ -136,6 +147,16 @@ impl Config {
             memory: self.lockout_memory,
         }
     }
+
+    #[must_use]
+    pub fn otp(&self) -> OtpSettings {
+        OtpSettings {
+            secret: self.otp_secret.clone(),
+            lifetime: self.otp_lifetime,
+            max_tries: self.otp_max_tries,
+            resend_after: self.otp_resend_after,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -157,6 +178,7 @@ mod tests {
         Config::defaults()
             .merge(("database_url", "postgres://db"))
             .merge(("redis_url", "redis://cache"))
+            .merge(("otp_secret", "secret"))
     }
 
     #[test]

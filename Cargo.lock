@@ -84,6 +84,8 @@ name = "application"
 version = "0.1.0"
 dependencies = [
  "domain",
+ "secrecy",
+ "thiserror",
 ]
 
 [[package]]
@@ -467,6 +469,7 @@ name = "domain"
 version = "0.1.0"
 dependencies = [
  "thiserror",
+ "uuid",
 ]
 
 [[package]]
@@ -1060,7 +1063,11 @@ dependencies = [
 name = "infrastructure"
 version = "0.1.0"
 dependencies = [
+ "application",
+ "domain",
  "hex",
+ "hmac",
+ "rand",
  "redis",
  "riverqueue",
  "secrecy",
@@ -1069,6 +1076,7 @@ dependencies = [
  "sqlx",
  "thiserror",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

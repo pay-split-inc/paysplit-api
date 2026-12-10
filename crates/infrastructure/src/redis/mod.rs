@@ -5,6 +5,7 @@ use std::time::Duration;
 // `::redis` is the crate; plain `redis` would look like this module.
 use ::redis::{Client, RedisError, aio::ConnectionManagerConfig};
 use secrecy::{ExposeSecret, SecretString};
+use sha2::{Digest, Sha256};
 
 pub use ::redis::aio::ConnectionManager;
 
@@ -31,6 +32,12 @@ pub fn connect(
     Client::open(url.expose_secret())?.get_connection_manager_lazy(config)
 }
 
+/// A key about one person, such as `lockout:login:<hash>`. The hash keeps emails and
+/// addresses from being readable in Redis.
+pub(crate) fn private_key(prefix: &str, action: &str, subject: &str) -> String {
+    format!("{prefix}:{action}:{}", hex::encode(Sha256::digest(subject)))
+}
+
 #[cfg(test)]
 impl RedisSettings {
     pub(crate) const FOR_TESTS: Self = Self {
@@ -45,4 +52,18 @@ pub(crate) fn connect_for_tests() -> ConnectionManager {
     let url =
         std::env::var("TEST_REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6381".to_owned());
     connect(&url.into(), &RedisSettings::FOR_TESTS).expect("valid URL")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::private_key;
+
+    #[test]
+    fn keys_hide_the_person_but_stay_the_same() {
+        let key = private_key("rate", "login", "ada@x.com");
+
+        assert!(key.starts_with("rate:login:") && !key.contains("ada"));
+        assert_eq!(key, private_key("rate", "login", "ada@x.com"));
+        assert_ne!(key, private_key("rate", "login", "obi@x.com"));
+    }
 }

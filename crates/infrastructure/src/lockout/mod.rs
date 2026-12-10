@@ -5,6 +5,8 @@ use std::time::Duration;
 
 use ::redis::{RedisError, Script, aio::ConnectionManager};
 
+use crate::redis::private_key;
+
 #[derive(Debug, Clone)]
 pub struct LockoutPolicy {
     /// This many failures within `window` start a lock.
@@ -144,7 +146,7 @@ struct Keys {
 
 impl Keys {
     fn new(action: &str, subject: &str) -> Self {
-        let key = |kind| format!("lockout:{kind}:{action}:{subject}");
+        let key = |kind: &str| private_key(&format!("lockout:{kind}"), action, subject);
         Self {
             failures: key("failures"),
             lock: key("lock"),

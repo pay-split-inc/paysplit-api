@@ -5,6 +5,8 @@ use std::time::Duration;
 
 use ::redis::{RedisError, Script, aio::ConnectionManager};
 
+use crate::redis::private_key;
+
 #[derive(Clone)]
 pub struct RateLimiter {
     redis: ConnectionManager,
@@ -26,10 +28,11 @@ impl RateLimiter {
         }
     }
 
-    /// Count one attempt at `key`, allowing `limit` of them per `window`.
+    /// Count one attempt at `action` by `subject`, allowing `limit` of them per `window`.
     pub async fn hit(
         &self,
-        key: &str,
+        action: &str,
+        subject: &str,
         limit: u32,
         window: Duration,
     ) -> Result<Attempt, RedisError> {
@@ -37,7 +40,7 @@ impl RateLimiter {
 
         let (count, wait_ms): (u32, u64) = self
             .script
-            .key(format!("rate:{key}"))
+            .key(private_key("rate", action, subject))
             .arg(window_ms)
             .invoke_async(&mut self.redis.clone()) // cheap: clones share one connection
             .await?;
@@ -70,7 +73,7 @@ mod tests {
         RateLimiter::new(connect_for_tests())
     }
 
-    /// A key no other test, or earlier run, has used.
+    /// A subject no other test, or earlier run, has used.
     fn new_key(name: &str) -> String {
         let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
         format!("test:{name}:{}", now.expect("clock").as_nanos())
@@ -81,9 +84,13 @@ mod tests {
         let (limiter, key) = (limiter(), new_key("limit"));
 
         for _ in 0..3 {
-            assert_eq!(limiter.hit(&key, 3, MINUTE).await, Ok(Attempt::Allowed));
+            assert_eq!(
+                limiter.hit("test", &key, 3, MINUTE).await,
+                Ok(Attempt::Allowed)
+            );
         }
-        let Ok(Attempt::Blocked { retry_after }) = limiter.hit(&key, 3, MINUTE).await else {
+        let Ok(Attempt::Blocked { retry_after }) = limiter.hit("test", &key, 3, MINUTE).await
+        else {
             panic!("the fourth attempt should be blocked");
         };
         assert!(retry_after > Duration::from_secs(50) && retry_after <= MINUTE);
@@ -94,9 +101,15 @@ mod tests {
         let (limiter, key) = (limiter(), new_key("window"));
         let window = Duration::from_millis(100);
 
-        assert_eq!(limiter.hit(&key, 1, window).await, Ok(Attempt::Allowed));
+        assert_eq!(
+            limiter.hit("test", &key, 1, window).await,
+            Ok(Attempt::Allowed)
+        );
         tokio::time::sleep(window * 2).await;
-        assert_eq!(limiter.hit(&key, 1, window).await, Ok(Attempt::Allowed));
+        assert_eq!(
+            limiter.hit("test", &key, 1, window).await,
+            Ok(Attempt::Allowed)
+        );
     }
 
     #[tokio::test]
@@ -106,7 +119,7 @@ mod tests {
         let mut tasks = tokio::task::JoinSet::new();
         for _ in 0..20 {
             let (limiter, key) = (limiter.clone(), key.clone());
-            tasks.spawn(async move { limiter.hit(&key, 5, MINUTE).await });
+            tasks.spawn(async move { limiter.hit("test", &key, 5, MINUTE).await });
         }
         let results = tasks.join_all().await;
 
@@ -120,6 +133,6 @@ mod tests {
             connect(&"redis://127.0.0.1:1".into(), &RedisSettings::FOR_TESTS).expect("valid URL");
         let limiter = RateLimiter::new(nothing_there);
 
-        assert!(limiter.hit("any", 1, MINUTE).await.is_err());
+        assert!(limiter.hit("test", "any", 1, MINUTE).await.is_err());
     }
 }

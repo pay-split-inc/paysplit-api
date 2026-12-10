@@ -1059,10 +1059,12 @@ dependencies = [
 name = "infrastructure"
 version = "0.1.0"
 dependencies = [
+ "hex",
  "redis",
  "riverqueue",
  "secrecy",
  "serde",
+ "sha2",
  "sqlx",
  "thiserror",
  "tokio",

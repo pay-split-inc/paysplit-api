@@ -22,12 +22,14 @@ serde = { version = "1.0.230", features = ["derive"] }
 thiserror = "2.0.21"
 
 # database, cache and jobs
+hex = "0.4"
 redis = { version = "1.8", default-features = false, features = [
     "connection-manager",
     "script",
     "tokio-rustls-comp",
 ] }
 riverqueue = "=0.6.0" # young crate: pinned exactly, upgrade on purpose
+sha2 = "0.11"
 sqlx = { version = "0.9", default-features = false, features = [
     "macros",
     "migrate",

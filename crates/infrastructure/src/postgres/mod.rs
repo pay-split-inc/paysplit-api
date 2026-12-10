@@ -52,8 +52,11 @@ pub async fn ping(pool: &PgPool) -> Result<(), sqlx::Error> {
 mod tests {
     use super::PgPool;
 
-    const ADD_USER: &str = "INSERT INTO users (email, password_hash, first_name, last_name)
-                            VALUES ($1, 'hash', 'Ada', 'Obi')";
+    const ADD_USER: &str = "INSERT INTO users (email, first_name, last_name)
+                            VALUES ($1, 'Ada', 'Obi') RETURNING id::text";
+
+    const ADD_EVENT: &str = "INSERT INTO auth_events (event_type, outcome, actor_type)
+                             VALUES ($1, 'failure', $2)";
 
     #[sqlx::test(migrations = "../../migrations")]
     async fn an_email_belongs_to_one_account_whatever_its_case(pool: PgPool) {
@@ -71,14 +74,45 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "../../migrations")]
+    async fn only_hashed_passwords_can_be_saved(pool: PgPool) {
+        let user: String = sqlx::query_scalar(ADD_USER)
+            .bind("ada@x.com")
+            .fetch_one(&pool)
+            .await
+            .expect("added");
+        let save = "INSERT INTO user_credentials (user_id, password_hash) VALUES ($1::uuid, $2)";
+
+        let plain = sqlx::query(save).bind(&user).bind("hunter2");
+        assert!(plain.execute(&pool).await.is_err());
+        let hashed = sqlx::query(save).bind(&user).bind("$argon2id$v=19$example");
+        assert!(hashed.execute(&pool).await.is_ok());
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn auth_events_refuse_what_makes_no_sense(pool: PgPool) {
+        for (event, actor, rule) in [
+            ("made_up", "anonymous", "auth_events_event_type_check"),
+            ("logout", "stranger", "auth_events_actor_type_check"),
+            ("logout", "user", "auth_events_actor_is_named"), // but which user?
+        ] {
+            let query = sqlx::query(ADD_EVENT).bind(event).bind(actor);
+            let error = query.execute(&pool).await.expect_err(rule);
+            let broken = error.as_database_error().and_then(|e| e.constraint());
+            assert_eq!(broken, Some(rule));
+        }
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
     async fn auth_events_cannot_be_changed(pool: PgPool) {
-        sqlx::query("INSERT INTO auth_events (event) VALUES ('login_failed')")
+        sqlx::query(ADD_EVENT)
+            .bind("login_failure")
+            .bind("anonymous")
             .execute(&pool)
             .await
             .expect("added");
 
         for change in [
-            "UPDATE auth_events SET event = 'login'",
+            "UPDATE auth_events SET outcome = 'success'",
             "DELETE FROM auth_events",
             "TRUNCATE auth_events",
         ] {

@@ -6,7 +6,7 @@ pub mod routes;
 pub mod telemetry;
 
 use axum::Router;
-use infrastructure::{postgres::PgPool, rate_limit::RateLimiter};
+use infrastructure::{postgres::PgPool, redis::RateLimiter};
 use tower_http::trace::TraceLayer;
 
 use crate::error::ApiError;

@@ -9,13 +9,14 @@ use axum::{
 };
 use infrastructure::{
     postgres::{self, PgPool},
-    rate_limit::RateLimiter,
+    redis::{self, RateLimiter},
 };
 use serde_json::{Value, json};
 use tower::ServiceExt; // `.oneshot()`: one request, no real server
 
 pub fn app(pool: PgPool) -> Router {
-    let limiter = RateLimiter::new(&"redis://127.0.0.1:6381".into()).expect("valid URL");
+    let redis = redis::connect(&"redis://127.0.0.1:6381".into()).expect("valid URL");
+    let limiter = RateLimiter::new(redis);
     api::app(AppState { pool, limiter })
 }
 

@@ -3,11 +3,7 @@
 
 use std::time::Duration;
 
-use redis::{
-    Client, RedisError, Script,
-    aio::{ConnectionManager, ConnectionManagerConfig},
-};
-use secrecy::{ExposeSecret, SecretString};
+use ::redis::{RedisError, Script, aio::ConnectionManager};
 
 #[derive(Clone)]
 pub struct RateLimiter {
@@ -22,17 +18,12 @@ pub enum Attempt {
 }
 
 impl RateLimiter {
-    /// Prepare the connection. It's lazy, so the API can start while Redis is down.
-    pub fn new(url: &SecretString) -> Result<Self, RedisError> {
-        let config = ConnectionManagerConfig::new()
-            .set_connection_timeout(Some(Duration::from_secs(2)))
-            .set_response_timeout(Some(Duration::from_secs(2)))
-            .set_number_of_retries(1);
-
-        Ok(Self {
-            redis: Client::open(url.expose_secret())?.get_connection_manager_lazy(config)?,
-            script: Script::new(include_str!("hit.lua")),
-        })
+    #[must_use]
+    pub fn new(redis: ConnectionManager) -> Self {
+        Self {
+            redis,
+            script: Script::new(include_str!("rate_limit.lua")),
+        }
     }
 
     /// Count one attempt at `key`, allowing `limit` of them per `window`.
@@ -43,6 +34,7 @@ impl RateLimiter {
         window: Duration,
     ) -> Result<Attempt, RedisError> {
         let window_ms = u64::try_from(window.as_millis()).unwrap_or(u64::MAX);
+
         let (count, wait_ms): (u32, u64) = self
             .script
             .key(format!("rate:{key}"))
@@ -70,13 +62,14 @@ mod tests {
     use std::time::SystemTime;
 
     use super::{Attempt, Duration, RateLimiter};
+    use crate::redis::connect;
 
     const MINUTE: Duration = Duration::from_secs(60);
 
     fn limiter() -> RateLimiter {
         let url =
             std::env::var("TEST_REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6381".to_owned());
-        RateLimiter::new(&url.into()).expect("valid URL")
+        RateLimiter::new(connect(&url.into()).expect("valid URL"))
     }
 
     /// A key no other test, or earlier run, has used.
@@ -125,7 +118,9 @@ mod tests {
 
     #[tokio::test]
     async fn reports_an_error_when_redis_is_down() {
-        let limiter = RateLimiter::new(&"redis://127.0.0.1:1".into()).expect("valid URL");
+        let nothing_there = connect(&"redis://127.0.0.1:1".into()).expect("valid URL");
+        let limiter = RateLimiter::new(nothing_there);
+
         assert!(limiter.hit("any", 1, MINUTE).await.is_err());
     }
 }

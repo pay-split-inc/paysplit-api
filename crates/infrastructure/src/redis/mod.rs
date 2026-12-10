@@ -1,7 +1,5 @@
 //! The Redis connection, and everything we keep in Redis.
 
-mod rate_limit;
-
 use std::time::Duration;
 
 // `::redis` is the crate; plain `redis` would look like this module.
@@ -9,7 +7,6 @@ use ::redis::{Client, RedisError, aio::ConnectionManagerConfig};
 use secrecy::{ExposeSecret, SecretString};
 
 pub use ::redis::aio::ConnectionManager;
-pub use rate_limit::{Attempt, RateLimiter};
 
 /// Prepare the one connection the whole app shares. Cloning it is cheap: every
 /// clone uses the same connection, and it reconnects by itself.

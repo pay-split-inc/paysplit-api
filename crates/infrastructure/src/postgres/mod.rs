@@ -74,6 +74,32 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "../../migrations")]
+    async fn only_a_verified_email_makes_a_user_active(pool: PgPool) {
+        let add = sqlx::query(ADD_USER).bind("ada@x.com");
+        add.execute(&pool).await.expect("added");
+        let status: String = sqlx::query_scalar("SELECT status FROM users")
+            .fetch_one(&pool)
+            .await
+            .expect("one user");
+        assert_eq!(status, "pending");
+
+        for (change, allowed) in [
+            ("status = 'active'", false),
+            ("email_verified_at = now()", false), // still pending
+            ("status = 'suspended'", true),
+            ("status = 'pending'", true),
+            ("status = 'active', email_verified_at = now()", true),
+            ("email_verified_at = NULL", false), // still active
+            ("status = 'suspended'", true),
+            ("status = 'pending'", false), // already verified
+        ] {
+            let change_user = sqlx::AssertSqlSafe(format!("UPDATE users SET {change}"));
+            let changed = sqlx::query(change_user).execute(&pool).await;
+            assert_eq!(changed.is_ok(), allowed, "{change}");
+        }
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
     async fn only_hashed_passwords_can_be_saved(pool: PgPool) {
         let user: String = sqlx::query_scalar(ADD_USER)
             .bind("ada@x.com")

@@ -49,14 +49,14 @@ impl Accounts for PostgresAccounts {
             .map_err(Unavailable::new)?;
 
         // One statement, so two sign-ups at the same moment can't both add the account.
-        // It returns no id when the address already has a verified account.
+        // It returns no id when the address already has an active or suspended account.
         let id: Option<Uuid> = sqlx::query_scalar(
             "INSERT INTO users (email, first_name, last_name) VALUES ($1, $2, $3)
              ON CONFLICT (email) DO UPDATE
                 SET first_name = excluded.first_name,
                     last_name = excluded.last_name,
                     updated_at = now()
-                WHERE users.email_verified_at IS NULL AND users.status = 'active'
+                WHERE users.status = 'pending'
              RETURNING id",
         )
         .bind(account.email.as_str())
@@ -103,7 +103,7 @@ impl Accounts for PostgresAccounts {
 }
 
 impl PostgresAccounts {
-    /// Email the owner of an address that's already taken, unless they're suspended.
+    /// Email the owner of an active account. A suspended one hears nothing.
     async fn tell_owner(
         &self,
         tx: &mut sqlx::Transaction<'static, sqlx::Postgres>,
@@ -238,7 +238,7 @@ mod tests {
     }
 
     #[sqlx::test(migrations = false)]
-    async fn a_verified_or_suspended_account_cannot_be_taken_over(pool: PgPool) {
+    async fn an_active_or_suspended_account_cannot_be_taken_over(pool: PgPool) {
         let accounts = accounts(&pool).await;
         let owner = accounts
             .register(&ada("Owner"), &hash("Owner"), &caller())
@@ -246,7 +246,10 @@ mod tests {
         owner.expect("registered");
 
         for (state, expected_job) in [
-            ("email_verified_at = now()", Some("send_account_exists")),
+            (
+                "status = 'active', email_verified_at = now()",
+                Some("send_account_exists"),
+            ),
             ("status = 'suspended', email_verified_at = NULL", None),
         ] {
             let change = sqlx::AssertSqlSafe(format!("UPDATE users SET {state}"));

@@ -2,14 +2,14 @@
 
 pub mod config;
 pub mod error;
+pub mod middleware;
 pub mod routes;
 pub mod telemetry;
 
 use axum::Router;
 use infrastructure::{lockout::Lockout, postgres::PgPool, rate_limit::RateLimiter};
-use tower_http::trace::TraceLayer;
 
-use crate::error::ApiError;
+use crate::{error::ApiError, middleware::HttpSettings};
 
 /// Everything handlers need. Cloned per request, so fields must be cheap to clone.
 #[derive(Debug, Clone)]
@@ -20,15 +20,15 @@ pub struct AppState {
 }
 
 /// Build the whole HTTP app.
-pub fn app(state: AppState) -> Router {
+pub fn app(state: AppState, settings: HttpSettings) -> Router {
     let mut router = Router::new();
     for route in routes::all() {
         router = router.route(route.path, route.handler);
     }
 
-    router
+    let router = router
         .fallback(|| async { ApiError::NotFound })
         .method_not_allowed_fallback(|| async { ApiError::MethodNotAllowed })
-        .layer(TraceLayer::new_for_http())
-        .with_state(state)
+        .with_state(state);
+    middleware::protect(router, settings)
 }

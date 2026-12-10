@@ -31,7 +31,7 @@ async fn main() -> anyhow::Result<()> {
         limiter: RateLimiter::new(redis),
         lockout,
     };
-    axum::serve(listener, api::app(state))
+    axum::serve(listener, api::app(state, config.http()))
         .with_graceful_shutdown(shutdown_signal())
         .await
         .context("server error")

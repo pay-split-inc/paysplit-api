@@ -17,6 +17,12 @@ pub enum ApiError {
     MethodNotAllowed,
     #[error("database unavailable")]
     DbUnavailable(#[source] BoxError),
+    #[error("request body too large")]
+    PayloadTooLarge,
+    #[error("the handler took too long")]
+    TimedOut,
+    #[error("unexpected error")]
+    Internal,
 }
 
 #[derive(Serialize)]
@@ -43,6 +49,21 @@ impl IntoResponse for ApiError {
                 StatusCode::SERVICE_UNAVAILABLE,
                 "db_unavailable",
                 "The database is unavailable. Try again shortly.",
+            ),
+            Self::PayloadTooLarge => (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "payload_too_large",
+                "The request is too large.",
+            ),
+            Self::TimedOut => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "timed_out",
+                "That took too long. Try again shortly.",
+            ),
+            Self::Internal => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal",
+                "Something went wrong on our side.",
             ),
         };
         if status.is_server_error() {

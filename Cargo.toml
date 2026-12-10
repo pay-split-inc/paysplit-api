@@ -22,12 +22,14 @@ serde = { version = "1.0.230", features = ["derive"] }
 thiserror = "2.0.21"
 
 # database, cache and jobs
+hex = "0.4"
 redis = { version = "1.8", default-features = false, features = [
     "connection-manager",
     "script",
     "tokio-rustls-comp",
 ] }
 riverqueue = "=0.6.0" # young crate: pinned exactly, upgrade on purpose
+sha2 = "0.11"
 sqlx = { version = "0.9", default-features = false, features = [
     "macros",
     "migrate",
@@ -48,9 +50,10 @@ tokio = { version = "1.54", features = [
     "signal",
     "time",
 ] }
-tower-http = { version = "0.7", features = ["trace"] }
+tower-http = { version = "0.7", features = ["catch-panic", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+uuid = { version = "1.29", features = ["v4"] }
 
 # tests
 jsonschema = { version = "0.65", default-features = false }

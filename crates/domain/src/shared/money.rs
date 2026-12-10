@@ -58,9 +58,13 @@ impl Money {
             return Err(MoneyError::InvalidPercent);
         }
 
-        Ok(Self(
-            (self.0 as i128 * basis_points as i128 / Self::MAX_BASIS_POINTS as i128) as i64,
-        ))
+        // `i128`, because multiplying first can outgrow an `i64`.
+        let share =
+            i128::from(self.0) * i128::from(basis_points) / i128::from(Self::MAX_BASIS_POINTS);
+
+        i64::try_from(share)
+            .map(Self)
+            .map_err(|_| MoneyError::Overflow)
     }
 }
 

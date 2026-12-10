@@ -4,7 +4,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 
 use anyhow::Context;
 use api::{AppState, config::Config, telemetry};
-use infrastructure::postgres;
+use infrastructure::{postgres, rate_limit::RateLimiter};
 use tokio::{net::TcpListener, signal};
 
 #[tokio::main]
@@ -16,6 +16,7 @@ async fn main() -> anyhow::Result<()> {
 
     let pool = postgres::connect(&config.database_url).context("invalid DATABASE_URL")?;
     postgres::migrate(&pool).await.context("migrating")?;
+    let limiter = RateLimiter::new(&config.redis_url).context("invalid REDIS_URL")?;
 
     let addr = SocketAddr::from((Ipv4Addr::UNSPECIFIED, config.port));
     let listener = TcpListener::bind(addr)
@@ -23,7 +24,7 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("can't listen on {addr}"))?;
     tracing::info!(%addr, "listening");
 
-    axum::serve(listener, api::app(AppState { pool }))
+    axum::serve(listener, api::app(AppState { pool, limiter }))
         .with_graceful_shutdown(shutdown_signal())
         .await
         .context("server error")

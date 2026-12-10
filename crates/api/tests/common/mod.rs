@@ -7,12 +7,16 @@ use axum::{
     body::{Body, to_bytes},
     http::{Request, StatusCode},
 };
-use infrastructure::postgres::{self, PgPool};
+use infrastructure::{
+    postgres::{self, PgPool},
+    rate_limit::RateLimiter,
+};
 use serde_json::{Value, json};
 use tower::ServiceExt; // `.oneshot()`: one request, no real server
 
 pub fn app(pool: PgPool) -> Router {
-    api::app(AppState { pool })
+    let limiter = RateLimiter::new(&"redis://127.0.0.1:6381".into()).expect("valid URL");
+    api::app(AppState { pool, limiter })
 }
 
 /// Nothing listens on port 1, so this database is always down.

@@ -20,7 +20,7 @@ pub enum MigrateError {
 /// `/healthz` with 503, while the database is still down.
 pub fn connect(url: &SecretString) -> Result<PgPool, sqlx::Error> {
     PgPoolOptions::new()
-        .max_connections(5) // free database plans allow few connections
+        .max_connections(10) // shared by web requests and background jobs
         .acquire_timeout(Duration::from_secs(3))
         .connect_lazy(url.expose_secret())
 }

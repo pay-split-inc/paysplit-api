@@ -5,6 +5,7 @@ pub mod email;
 use std::time::Duration;
 
 use riverqueue::QueueConfig;
+//re exporting
 pub use riverqueue::{Client, Error, Workers};
 
 use crate::postgres::SystemPool;

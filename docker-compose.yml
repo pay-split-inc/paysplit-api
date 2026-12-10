@@ -1,0 +1,31 @@
+# Local development only.
+services:
+  db:
+    image: postgres:18-alpine
+    container_name: paysplit_db
+    environment:
+      POSTGRES_USER: paysplit
+      POSTGRES_PASSWORD: paysplit # local only
+      POSTGRES_DB: paysplit
+    ports:
+      - "127.0.0.1:5434:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U paysplit -d paysplit"]
+      interval: 3s
+      timeout: 5s
+      retries: 10
+  redis:
+    image: redis:8-alpine
+    container_name: paysplit_redis
+    ports:
+      - "127.0.0.1:6381:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  pgdata:

@@ -1,0 +1,8 @@
+[jobs.server]
+command = ["cargo", "run", "-p", "api"]
+need_stdout = true # show the server's log not just compilers output
+allow_warnings = true # a warning should not stop the server from starting
+background = false # stream output live (the server never finishes)
+on_change_strategy = "kill_then_restart" # stop the old server, then rebuild and start the new one
+kill = ["kill", "-s", "INT"] # Ctrl+C-style stop, so our graceful shutdown runs
+watch = ["migrations"] #migrations are embedded at compile time, so rebuild on change too

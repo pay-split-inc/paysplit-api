@@ -1,0 +1,53 @@
+openapi: 3.1.0
+info:
+  title: PaySplit API
+  version: 0.1.0
+  description: Splits a confirmed salary into wallets and beneficiaries.
+servers:
+  - url: http://localhost:8090
+tags:
+  - name: system
+    description: Is the service up?
+paths:
+  /healthz:
+    get:
+      operationId: checkHealth
+      tags: [system]
+      summary: Health check
+      description: Returns 200 when the API can reach its database. Needs no sign-in.
+      responses:
+        "200":
+          description: The API and its database are up.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+        "503":
+          description: "The database can't be reached. Code: `db_unavailable`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+components:
+  schemas:
+    Health:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: { type: string, const: ok }
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              description: Stable. Clients switch on this.
+              enum: [not_found, method_not_allowed, db_unavailable]
+            message:
+              type: string
+              description: For people. The wording may change.

@@ -7,7 +7,9 @@ pub mod routes;
 pub mod telemetry;
 
 use axum::Router;
-use infrastructure::{lockout::Lockout, postgres::PgPool, rate_limit::RateLimiter};
+use infrastructure::{
+    lockout::Lockout, otp::RedisOtpStore, postgres::PgPool, rate_limit::RateLimiter,
+};
 
 use crate::{error::ApiError, middleware::HttpSettings};
 
@@ -17,6 +19,7 @@ pub struct AppState {
     pub pool: PgPool,
     pub limiter: RateLimiter,
     pub lockout: Lockout,
+    pub otps: RedisOtpStore,
 }
 
 /// Build the whole HTTP app.

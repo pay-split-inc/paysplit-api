@@ -4,7 +4,9 @@ use std::net::{Ipv4Addr, SocketAddr};
 
 use anyhow::Context;
 use api::{AppState, config::Config, telemetry};
-use infrastructure::{lockout::Lockout, postgres, rate_limit::RateLimiter, redis};
+use infrastructure::{
+    lockout::Lockout, otp::RedisOtpStore, postgres, rate_limit::RateLimiter, redis,
+};
 use tokio::{net::TcpListener, signal};
 
 #[tokio::main]
@@ -19,6 +21,7 @@ async fn main() -> anyhow::Result<()> {
     postgres::migrate(&pool).await.context("migrating")?;
     let redis = redis::connect(&config.redis_url, &config.redis()).context("invalid REDIS_URL")?;
     let lockout = Lockout::new(redis.clone(), config.lockout()).context("invalid LOCKOUT_*")?;
+    let otps = RedisOtpStore::new(redis.clone(), config.otp()).context("invalid OTP_*")?;
 
     let addr = SocketAddr::from((Ipv4Addr::UNSPECIFIED, config.port));
     let listener = TcpListener::bind(addr)
@@ -30,6 +33,7 @@ async fn main() -> anyhow::Result<()> {
         pool,
         limiter: RateLimiter::new(redis),
         lockout,
+        otps,
     };
     axum::serve(listener, api::app(state, config.http()))
         .with_graceful_shutdown(shutdown_signal())

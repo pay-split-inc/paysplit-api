@@ -10,7 +10,11 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+application = { workspace = true }
+domain = { workspace = true }
 hex = { workspace = true }
+hmac = { workspace = true }
+rand = { workspace = true }
 redis = { workspace = true }
 riverqueue = { workspace = true }
 secrecy = { workspace = true }
@@ -21,3 +25,4 @@ thiserror = { workspace = true }
 [dev-dependencies]
 serde = { workspace = true }
 tokio = { workspace = true }
+uuid = { workspace = true }

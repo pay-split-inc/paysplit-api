@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use ::redis::{RedisError, Script, aio::ConnectionManager};
 
-use crate::redis::private_key;
+use crate::redis::{millis, private_key};
 
 #[derive(Debug, Clone)]
 pub struct LockoutPolicy {
@@ -153,10 +153,6 @@ impl Keys {
             strikes: key("strikes"),
         }
     }
-}
-
-fn millis(duration: Duration) -> u64 {
-    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 #[cfg(test)]

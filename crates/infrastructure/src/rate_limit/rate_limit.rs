@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use ::redis::{RedisError, Script, aio::ConnectionManager};
 
-use crate::redis::private_key;
+use crate::redis::{millis, private_key};
 
 #[derive(Clone)]
 pub struct RateLimiter {
@@ -36,12 +36,10 @@ impl RateLimiter {
         limit: u32,
         window: Duration,
     ) -> Result<Attempt, RedisError> {
-        let window_ms = u64::try_from(window.as_millis()).unwrap_or(u64::MAX);
-
         let (count, wait_ms): (u32, u64) = self
             .script
             .key(private_key("rate", action, subject))
-            .arg(window_ms)
+            .arg(millis(window))
             .invoke_async(&mut self.redis.clone()) // cheap: clones share one connection
             .await?;
 

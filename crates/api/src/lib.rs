@@ -6,7 +6,7 @@ pub mod routes;
 pub mod telemetry;
 
 use axum::Router;
-use infrastructure::postgres::PgPool;
+use infrastructure::{postgres::PgPool, rate_limit::RateLimiter};
 use tower_http::trace::TraceLayer;
 
 use crate::error::ApiError;
@@ -15,6 +15,7 @@ use crate::error::ApiError;
 #[derive(Debug, Clone)]
 pub struct AppState {
     pub pool: PgPool,
+    pub limiter: RateLimiter,
 }
 
 /// Build the whole HTTP app.

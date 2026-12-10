@@ -10,7 +10,12 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+redis = { workspace = true }
 riverqueue = { workspace = true }
 secrecy = { workspace = true }
 sqlx = { workspace = true }
 thiserror = { workspace = true }
+
+[dev-dependencies]
+serde = { workspace = true }
+tokio = { workspace = true }

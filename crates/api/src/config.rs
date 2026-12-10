@@ -6,8 +6,9 @@ use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
 pub struct Config {
-    /// `SecretString` keeps the password out of logs.
+    /// `SecretString` keeps passwords out of logs.
     pub database_url: SecretString,
+    pub redis_url: SecretString,
     #[serde(default = "default_port")]
     pub port: u16,
     #[serde(default)]
@@ -29,7 +30,7 @@ fn default_port() -> u16 {
 impl Config {
     pub fn load() -> Result<Self, Box<figment::Error>> {
         Figment::new()
-            .merge(Env::raw().only(&["DATABASE_URL", "PORT", "LOG_FORMAT"]))
+            .merge(Env::raw().only(&["DATABASE_URL", "REDIS_URL", "PORT", "LOG_FORMAT"]))
             .extract()
             .map_err(Box::new)
     }

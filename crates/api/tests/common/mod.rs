@@ -55,6 +55,8 @@ fn config(changes: &[(&str, Value)]) -> Config {
         .merge(("token_secret", TOKEN_SECRET))
         .merge(("brevo_api_key", "unused"))
         .merge(("email_from", "unused"))
+        .merge(("flw_secret_key", "test-key"))
+        .merge(("flw_url", "http://127.0.0.1:1")) // nothing listens there
         .merge(("password_hash_memory_kib", 64));
     for (name, value) in changes {
         settings = settings.merge((*name, value));

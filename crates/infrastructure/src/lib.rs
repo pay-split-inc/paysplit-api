@@ -2,6 +2,7 @@
 
 pub mod destinations;
 pub mod email;
+pub mod flutterwave;
 pub mod identity;
 pub mod jobs;
 pub mod ledger;

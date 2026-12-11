@@ -141,12 +141,12 @@ fn validate(request: &WalletRequest) -> Result<WalletDetails, ApiError> {
             target,
             description,
         }),
-        (name, category, target, description) => Err(fields::bad([
+        (name, category, target, description) => Err(ApiError::InvalidFields(fields::listed([
             name.err(),
             category.err(),
             target.err(),
             description.err(),
-        ])),
+        ]))),
     }
 }
 

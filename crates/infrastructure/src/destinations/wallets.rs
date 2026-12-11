@@ -14,6 +14,7 @@ use sqlx::PgConnection;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use super::one_at_a_time;
 use crate::{
     ledger::{self, CloseError},
     postgres::{AppPool, SystemPool},
@@ -43,12 +44,7 @@ impl Wallets for PostgresWallets {
             .await
             .map_err(Unavailable::new)?;
 
-        // One at a time for each user, so two at once can't both be the last one allowed.
-        sqlx::query("SELECT FROM users WHERE id = $1 FOR NO KEY UPDATE")
-            .bind(user.0)
-            .execute(&mut *tx)
-            .await
-            .map_err(Unavailable::new)?;
+        one_at_a_time(&mut tx, user).await?;
         let has: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM wallets WHERE user_id = $1 AND removed_at IS NULL",
         )

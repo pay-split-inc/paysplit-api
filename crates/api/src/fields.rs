@@ -42,7 +42,7 @@ pub fn amount(field: &'static str, kobo: i64) -> Result<Amount, FieldError> {
     })
 }
 
-/// One answer that lists every bad field.
-pub fn bad<const N: usize>(errors: [Option<FieldError>; N]) -> crate::error::ApiError {
-    crate::error::ApiError::InvalidFields(errors.into_iter().flatten().collect())
+/// Every bad field, for one answer that lists them all.
+pub fn listed<const N: usize>(errors: [Option<FieldError>; N]) -> Vec<FieldError> {
+    errors.into_iter().flatten().collect()
 }

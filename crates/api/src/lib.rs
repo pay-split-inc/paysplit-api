@@ -17,7 +17,8 @@ use std::time::Duration;
 use anyhow::{Context, ensure};
 use axum::Router;
 use infrastructure::{
-    destinations::PostgresWallets,
+    destinations::{PostgresBeneficiaries, PostgresWallets},
+    flutterwave::Flutterwave,
     identity::{AccessTokens, Argon2Hasher, PostgresAccounts, PostgresProfiles, PostgresSessions},
     jobs,
     lockout::Lockout,
@@ -55,6 +56,9 @@ pub struct AppState {
     pub sessions: PostgresSessions,
     pub profiles: PostgresProfiles,
     pub wallets: PostgresWallets,
+    pub beneficiaries: PostgresBeneficiaries,
+    pub flutterwave: Flutterwave,
+    pub bank_lookups: Limit,
     pub cookie: CookieSettings,
 }
 
@@ -95,6 +99,10 @@ impl AppState {
             sessions: PostgresSessions::new(db.clone(), system.clone(), config.sessions()),
             profiles: PostgresProfiles(db.clone()),
             wallets: PostgresWallets::new(db.clone(), system.clone(), config.max_wallets),
+            beneficiaries: PostgresBeneficiaries::new(db.clone(), config.max_beneficiaries),
+            flutterwave: Flutterwave::new(&config.flutterwave())
+                .context("invalid FLW_SECRET_KEY")?,
+            bank_lookups: config.bank_lookups(),
             cookie: config.cookie(),
             limiter: RateLimiter::new(redis),
             db,

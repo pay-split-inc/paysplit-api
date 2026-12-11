@@ -1,6 +1,8 @@
 //! Every route in the API, in one list. A test checks it against `api/openapi.yaml`.
 
 pub mod auth;
+mod banks;
+mod beneficiaries;
 mod health;
 mod me;
 mod wallets;
@@ -23,6 +25,7 @@ impl std::fmt::Debug for Route {
 }
 
 #[must_use]
+#[expect(clippy::too_many_lines, reason = "it's a list")]
 pub fn all() -> Vec<Route> {
     vec![
         Route {
@@ -89,6 +92,41 @@ pub fn all() -> Vec<Route> {
             method: "delete",
             path: "/v1/wallets/{id}",
             handler: delete(wallets::remove),
+        },
+        Route {
+            method: "get",
+            path: "/v1/banks",
+            handler: get(banks::list),
+        },
+        Route {
+            method: "post",
+            path: "/v1/banks/lookup",
+            handler: post(banks::lookup),
+        },
+        Route {
+            method: "post",
+            path: "/v1/beneficiaries",
+            handler: post(beneficiaries::create),
+        },
+        Route {
+            method: "get",
+            path: "/v1/beneficiaries",
+            handler: get(beneficiaries::list),
+        },
+        Route {
+            method: "get",
+            path: "/v1/beneficiaries/{id}",
+            handler: get(beneficiaries::find),
+        },
+        Route {
+            method: "put",
+            path: "/v1/beneficiaries/{id}",
+            handler: put(beneficiaries::update),
+        },
+        Route {
+            method: "delete",
+            path: "/v1/beneficiaries/{id}",
+            handler: delete(beneficiaries::remove),
         },
     ]
 }

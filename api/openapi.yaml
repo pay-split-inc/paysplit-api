@@ -18,6 +18,8 @@ tags:
   - name: wallets
     description: |
       Pots a user saves into. Every amount is in whole kobo: 100 kobo is one naira.
+  - name: beneficiaries
+    description: Bank accounts a user sends money to.
 paths:
   /healthz:
     get:
@@ -400,6 +402,184 @@ paths:
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/banks:
+    get:
+      operationId: listBanks
+      tags: [beneficiaries]
+      summary: Banks money can be sent to
+      description: |
+        Nigerian banks, by name. The list is remembered, so it can be a day old.
+      security: [{ accessToken: [] }]
+      responses:
+        "200":
+          description: The banks.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Banks" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/banks/lookup:
+    post:
+      operationId: lookUpAccount
+      tags: [beneficiaries]
+      summary: Whose account is this?
+      description: |
+        Asks the bank, so the user can check the name before saving the account.
+        Limited per person, together with other requests that look up an account.
+      security: [{ accessToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BankAccount" }
+            example:
+              bank_code: "044"
+              account_number: "0690000031"
+      responses:
+        "200":
+          description: The account exists.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountOwner" }
+        "400": { $ref: "#/components/responses/InvalidBody" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/InvalidFields" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/beneficiaries:
+    post:
+      operationId: createBeneficiary
+      tags: [beneficiaries]
+      summary: Add a beneficiary
+      description: |
+        Asks the bank who owns the account, and saves that name too. Sends no money.
+        Two of your beneficiaries can't have the same account: the second is refused with the
+        field code `taken`. So sending this twice adds one.
+        
+        Limited per person, together with other requests that look up an account.
+      security: [{ accessToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewBeneficiary" }
+            example:
+              name: Mum
+              category: family
+              narration: Monthly upkeep
+              account:
+                bank_code: "044"
+                account_number: "0690000031"
+      responses:
+        "201":
+          description: The new beneficiary.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Beneficiary" }
+        "400": { $ref: "#/components/responses/InvalidBody" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "409": { $ref: "#/components/responses/LimitReached" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/InvalidFields" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    get:
+      operationId: listBeneficiaries
+      tags: [beneficiaries]
+      summary: Your beneficiaries
+      description: |
+        All of them, oldest first. Removed ones aren't included.
+      security: [{ accessToken: [] }]
+      responses:
+        "200":
+          description: Your beneficiaries.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Beneficiaries" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/beneficiaries/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The beneficiary's id.
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getBeneficiary
+      tags: [beneficiaries]
+      summary: One beneficiary
+      description: |
+        Their details, with most of the account number hidden.
+      security: [{ accessToken: [] }]
+      responses:
+        "200":
+          description: The beneficiary.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Beneficiary" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    put:
+      operationId: updateBeneficiary
+      tags: [beneficiaries]
+      summary: Change a beneficiary
+      description: |
+        Replaces their details: leaving out the narration removes it. Leaving out the account
+        keeps the one they have; sending one checks it with the bank, as when adding them.
+        
+        Limited per person, together with other requests that look up an account.
+      security: [{ accessToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BeneficiaryChange" }
+            example:
+              name: Mum
+              category: family
+      responses:
+        "200":
+          description: The beneficiary, changed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Beneficiary" }
+        "400": { $ref: "#/components/responses/InvalidBody" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/InvalidFields" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      operationId: removeBeneficiary
+      tags: [beneficiaries]
+      summary: Remove a beneficiary
+      description: |
+        Their history is kept, and their account can be added again.
+      security: [{ accessToken: [] }]
+      responses:
+        "204":
+          description: Removed.
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 components:
   securitySchemes:
     accessToken: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -609,6 +789,96 @@ components:
               direction: { type: string, enum: [in, out] }
               amount_kobo: { type: integer, minimum: 1 }
               at: { type: string, format: date-time }
+    Banks:
+      type: object
+      additionalProperties: false
+      required: [banks]
+      properties:
+        banks:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [code, name]
+            properties:
+              code: { type: string }
+              name: { type: string }
+    BankAccount:
+      type: object
+      additionalProperties: false
+      required: [bank_code, account_number]
+      properties:
+        bank_code: { type: string, description: A code from the list of banks. }
+        account_number: { type: string, pattern: "^[0-9]{10}$" }
+    AccountOwner:
+      type: object
+      additionalProperties: false
+      required: [bank_name, account_name]
+      properties:
+        bank_name: { type: string }
+        account_name: { type: string, description: Who the bank says owns it. }
+    BeneficiaryCategory:
+      type: string
+      enum: [family, personal, rent, utilities, education, bills, other]
+    NewBeneficiary:
+      type: object
+      additionalProperties: false
+      required: [name, category, account]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        category: { $ref: "#/components/schemas/BeneficiaryCategory" }
+        narration:
+          type: [string, "null"]
+          maxLength: 50
+          description: What they see on their bank statement. One line. Blank counts as none.
+        account: { $ref: "#/components/schemas/BankAccount" }
+    BeneficiaryChange:
+      type: object
+      additionalProperties: false
+      required: [name, category]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        category: { $ref: "#/components/schemas/BeneficiaryCategory" }
+        narration:
+          type: [string, "null"]
+          maxLength: 50
+          description: What they see on their bank statement. One line. Blank counts as none.
+        account:
+          description: Leave it out to keep the account they have.
+          oneOf:
+            - $ref: "#/components/schemas/BankAccount"
+            - type: "null"
+    Beneficiary:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - category
+        - narration
+        - bank_code
+        - bank_name
+        - masked_account_number
+        - account_name
+        - created_at
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, minLength: 1, maxLength: 100 }
+        category: { $ref: "#/components/schemas/BeneficiaryCategory" }
+        narration: { type: [string, "null"] }
+        bank_code: { type: string }
+        bank_name: { type: string }
+        masked_account_number: { type: string, pattern: "^\\*{6}[0-9]{4}$" }
+        account_name: { type: string, description: Who the bank says owns it. }
+        created_at: { type: string, format: date-time }
+    Beneficiaries:
+      type: object
+      additionalProperties: false
+      required: [beneficiaries]
+      properties:
+        beneficiaries:
+          type: array
+          items: { $ref: "#/components/schemas/Beneficiary" }
     FieldError:
       type: object
       additionalProperties: false

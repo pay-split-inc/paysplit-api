@@ -24,6 +24,34 @@ pub async fn open_account(
         .map_err(Unavailable::new)
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum CloseError {
+    #[error("the account has money in it")]
+    NotEmpty,
+    #[error(transparent)]
+    Unavailable(#[from] Unavailable),
+}
+
+/// Stop `user`'s account being used. **After an error, roll back.**
+pub async fn close_account(
+    tx: &mut Transaction<'_, Postgres>,
+    user: UserId,
+    account: AccountId,
+) -> Result<(), CloseError> {
+    // Waits for any movement using it now, and makes later ones see that it's closed.
+    sqlx::query("UPDATE ledger_accounts SET closed_at = now() WHERE id = $1 AND user_id = $2")
+        .bind(account.0)
+        .bind(user.0)
+        .execute(&mut **tx)
+        .await
+        .map_err(Unavailable::new)?;
+
+    match balance(tx, user, account).await? {
+        Some(left) if left.kobo() > 0 => Err(CloseError::NotEmpty),
+        _ => Ok(()),
+    }
+}
+
 /// How much of `user`'s money is in `account`. `None` if it isn't theirs.
 pub async fn balance(
     db: &mut PgConnection,

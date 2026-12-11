@@ -15,6 +15,9 @@ tags:
     description: Accounts and signing in.
   - name: users
     description: People and their details.
+  - name: wallets
+    description: |
+      Pots a user saves into. Every amount is in whole kobo: 100 kobo is one naira.
 paths:
   /healthz:
     get:
@@ -263,6 +266,140 @@ paths:
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/wallets:
+    post:
+      operationId: createWallet
+      tags: [wallets]
+      summary: Create a wallet
+      description: |
+        The new wallet is empty. Two of your wallets can't have the same name, whatever the
+        capitals: the second is refused with the field code `taken`. So sending this twice
+        makes one wallet.
+      security: [{ accessToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WalletDetails" }
+            example:
+              name: House rent
+              category: rent
+              target_kobo: 120000000
+              description: Due every January
+      responses:
+        "201":
+          description: The new wallet.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Wallet" }
+        "400": { $ref: "#/components/responses/InvalidBody" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "409": { $ref: "#/components/responses/LimitReached" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/InvalidFields" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    get:
+      operationId: listWallets
+      tags: [wallets]
+      summary: Your wallets
+      description: All of them, oldest first. Removed ones aren't included.
+      security: [{ accessToken: [] }]
+      responses:
+        "200":
+          description: Your wallets.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [wallets]
+                properties:
+                  wallets:
+                    type: array
+                    items: { $ref: "#/components/schemas/Wallet" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/wallets/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The wallet's id.
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getWallet
+      tags: [wallets]
+      summary: One wallet and its history
+      description: The wallet, what has gone in and out of it, and its 10 newest movements.
+      security: [{ accessToken: [] }]
+      responses:
+        "200":
+          description: The wallet.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WalletHistory" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    put:
+      operationId: updateWallet
+      tags: [wallets]
+      summary: Change a wallet's details
+      description: |
+        Replaces all of its details: leaving out the target or description removes it. The
+        money in it isn't touched.
+      security: [{ accessToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WalletDetails" }
+            example:
+              name: House rent
+              category: rent
+              target_kobo: 120000000
+              description: Due every January
+      responses:
+        "200":
+          description: The wallet, changed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Wallet" }
+        "400": { $ref: "#/components/responses/InvalidBody" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/InvalidFields" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      operationId: removeWallet
+      tags: [wallets]
+      summary: Remove a wallet
+      description: |
+        Refused while there's money in it. Its history is kept, and its name can be used
+        again.
+      security: [{ accessToken: [] }]
+      responses:
+        "204":
+          description: Removed.
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "There's money in the wallet. Code: `wallet_not_empty`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 components:
   securitySchemes:
     accessToken: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -273,6 +410,16 @@ components:
       headers:
         WWW-Authenticate:
           schema: { type: string, const: Bearer }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: "It doesn't exist, or isn't yours. Code: `not_found`."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    LimitReached:
+      description: "You have as many as you may. Code: `limit_reached`."
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -397,6 +544,71 @@ components:
       required: [email]
       properties:
         email: { type: string, format: email, maxLength: 254 }
+    WalletCategory:
+      type: string
+      enum: [savings, emergency, rent, bills, education, travel, investment, other]
+    WalletDetails:
+      type: object
+      additionalProperties: false
+      required: [name, category]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 50 }
+        category: { $ref: "#/components/schemas/WalletCategory" }
+        target_kobo:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 10000000000000
+          description: A goal. It limits nothing.
+        description: { type: [string, "null"], maxLength: 200, description: One line. Blank counts as none. }
+    Wallet:
+      type: object
+      additionalProperties: false
+      required: [id, name, category, target_kobo, description, balance_kobo, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, minLength: 1, maxLength: 50 }
+        category: { $ref: "#/components/schemas/WalletCategory" }
+        target_kobo: { type: [integer, "null"], minimum: 1, description: A goal. It limits nothing. }
+        description: { type: [string, "null"] }
+        balance_kobo: { type: integer, minimum: 0 }
+        created_at: { type: string, format: date-time }
+    WalletHistory:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - category
+        - target_kobo
+        - description
+        - balance_kobo
+        - created_at
+        - total_in_kobo
+        - total_out_kobo
+        - recent
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, minLength: 1, maxLength: 50 }
+        category: { $ref: "#/components/schemas/WalletCategory" }
+        target_kobo: { type: [integer, "null"], minimum: 1, description: A goal. It limits nothing. }
+        description: { type: [string, "null"] }
+        balance_kobo: { type: integer, minimum: 0 }
+        created_at: { type: string, format: date-time }
+        total_in_kobo: { type: integer, minimum: 0, description: Everything ever put in. }
+        total_out_kobo: { type: integer, minimum: 0, description: Everything ever moved back to the salary account. }
+        recent:
+          type: array
+          maxItems: 10
+          description: Newest first.
+          items:
+            type: object
+            additionalProperties: false
+            required: [transaction_id, direction, amount_kobo, at]
+            properties:
+              transaction_id: { type: string, format: uuid }
+              direction: { type: string, enum: [in, out] }
+              amount_kobo: { type: integer, minimum: 1 }
+              at: { type: string, format: date-time }
     FieldError:
       type: object
       additionalProperties: false
@@ -406,7 +618,7 @@ components:
         code:
           type: string
           description: Stable. Clients switch on this.
-          enum: [required, invalid, too_short, too_long, too_easy]
+          enum: [required, invalid, too_short, too_long, too_easy, taken]
         message: { type: string, description: For people. The wording may change. }
     Error:
       type: object
@@ -433,6 +645,8 @@ components:
                 - invalid_fields
                 - rate_limited
                 - incorrect_details
+                - wallet_not_empty
+                - limit_reached
                 - locked
                 - unauthenticated
                 - email_not_verified

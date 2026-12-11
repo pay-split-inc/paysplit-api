@@ -32,6 +32,10 @@ pub enum ApiError {
     InvalidFields(Vec<FieldError>),
     #[error("too many requests")]
     RateLimited { retry_after: Duration },
+    #[error("the wallet has money in it")]
+    WalletNotEmpty,
+    #[error("the user has as many as they may")]
+    LimitReached,
     #[error("a password or code is wrong")]
     IncorrectDetails,
     #[error("not signed in")]
@@ -74,6 +78,7 @@ pub enum FieldCode {
     TooShort,
     TooLong,
     TooEasy,
+    Taken,
 }
 
 impl FieldError {
@@ -97,6 +102,8 @@ enum ErrorCode {
     InvalidBody,
     InvalidFields,
     RateLimited,
+    WalletNotEmpty,
+    LimitReached,
     IncorrectDetails,
     Locked,
     Unauthenticated,
@@ -158,6 +165,16 @@ impl ApiError {
                 StatusCode::TOO_MANY_REQUESTS,
                 ErrorCode::RateLimited,
                 "Too many requests. Try again later.",
+            ),
+            Self::WalletNotEmpty => (
+                StatusCode::CONFLICT,
+                ErrorCode::WalletNotEmpty,
+                "Move the money out of this wallet first.",
+            ),
+            Self::LimitReached => (
+                StatusCode::CONFLICT,
+                ErrorCode::LimitReached,
+                "You have as many of these as you can. Remove one first.",
             ),
             Self::IncorrectDetails => (
                 StatusCode::UNPROCESSABLE_ENTITY,

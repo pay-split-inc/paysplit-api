@@ -1,5 +1,6 @@
 //! Infrastructure layer: databases, queues and outside providers.
 
+pub mod destinations;
 pub mod email;
 pub mod identity;
 pub mod jobs;

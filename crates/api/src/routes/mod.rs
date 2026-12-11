@@ -3,8 +3,9 @@
 pub mod auth;
 mod health;
 mod me;
+mod wallets;
 
-use axum::routing::{MethodRouter, get, post};
+use axum::routing::{MethodRouter, delete, get, post, put};
 
 use crate::AppState;
 
@@ -63,6 +64,31 @@ pub fn all() -> Vec<Route> {
             method: "get",
             path: "/v1/me",
             handler: get(me::me),
+        },
+        Route {
+            method: "post",
+            path: "/v1/wallets",
+            handler: post(wallets::create),
+        },
+        Route {
+            method: "get",
+            path: "/v1/wallets",
+            handler: get(wallets::list),
+        },
+        Route {
+            method: "get",
+            path: "/v1/wallets/{id}",
+            handler: get(wallets::find),
+        },
+        Route {
+            method: "put",
+            path: "/v1/wallets/{id}",
+            handler: put(wallets::update),
+        },
+        Route {
+            method: "delete",
+            path: "/v1/wallets/{id}",
+            handler: delete(wallets::remove),
         },
     ]
 }

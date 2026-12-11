@@ -4,8 +4,10 @@ pub mod body;
 mod caller;
 pub mod config;
 pub mod error;
+mod fields;
 pub mod limits;
 pub mod middleware;
+mod path_id;
 pub mod routes;
 pub mod signed_in;
 pub mod telemetry;
@@ -15,6 +17,7 @@ use std::time::Duration;
 use anyhow::{Context, ensure};
 use axum::Router;
 use infrastructure::{
+    destinations::PostgresWallets,
     identity::{AccessTokens, Argon2Hasher, PostgresAccounts, PostgresProfiles, PostgresSessions},
     jobs,
     lockout::Lockout,
@@ -51,6 +54,7 @@ pub struct AppState {
     pub refresh_tokens: RedisRefreshTokens,
     pub sessions: PostgresSessions,
     pub profiles: PostgresProfiles,
+    pub wallets: PostgresWallets,
     pub cookie: CookieSettings,
 }
 
@@ -90,6 +94,7 @@ impl AppState {
                 .context("invalid TOKEN_SECRET or SESSION_IDLE")?,
             sessions: PostgresSessions::new(db.clone(), system.clone(), config.sessions()),
             profiles: PostgresProfiles(db.clone()),
+            wallets: PostgresWallets::new(db.clone(), system.clone(), config.max_wallets),
             cookie: config.cookie(),
             limiter: RateLimiter::new(redis),
             db,

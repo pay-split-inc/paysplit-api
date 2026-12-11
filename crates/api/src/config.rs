@@ -105,6 +105,8 @@ pub struct Config {
     pub refresh_retry_within: Duration,
     pub cookie_secure: bool,
 
+    pub max_wallets: u32,
+
     pub brevo_url: String,
     pub email_from_name: String,
     #[serde(with = "humantime_serde")]
@@ -159,6 +161,7 @@ impl Config {
             .merge(Serialized::default("session_longest", "30d"))
             .merge(Serialized::default("refresh_retry_within", "20s"))
             .merge(Serialized::default("cookie_secure", true))
+            .merge(Serialized::default("max_wallets", 50))
             .merge(Serialized::default("brevo_url", "https://api.brevo.com"))
             .merge(Serialized::default("email_from_name", "PaySplit"))
             .merge(Serialized::default("email_timeout", "10s"))

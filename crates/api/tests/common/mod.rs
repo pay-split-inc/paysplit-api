@@ -108,6 +108,70 @@ pub async fn post_checked(app: &Router, path: &str, body: &Value) -> (StatusCode
     (status, answer)
 }
 
+pub const PASSWORD: &str = "plum-tiger-90";
+
+/// Someone who's logged in.
+#[derive(Debug)]
+pub struct User {
+    app: Router,
+    access: String,
+}
+
+impl User {
+    /// Sign up, verify and log in.
+    pub async fn new(app: &Router, pool: &PgPool) -> Self {
+        let email = new_email();
+        let account = json!({
+            "first_name": "Ada",
+            "last_name": "Obi",
+            "email": email,
+            "password": PASSWORD,
+        });
+        post_checked(app, "/v1/auth/sign-up", &account).await;
+        sqlx::query("UPDATE users SET status = 'active', email_verified_at = now()")
+            .execute(pool)
+            .await
+            .expect("verified");
+
+        let details = json!({ "email": email, "password": PASSWORD });
+        let (status, body) = post_checked(app, "/v1/auth/login", &details).await;
+        assert_eq!(status, StatusCode::OK);
+        let access = body["access_token"].as_str().expect("text").to_owned();
+        Self {
+            app: app.clone(),
+            access,
+        }
+    }
+
+    /// Make a request, and check the answer against what the spec says for `path`, where
+    /// any `{id}` becomes `id`.
+    pub async fn call(
+        &self,
+        method: &str,
+        path: &str,
+        id: &str,
+        body: Option<&Value>,
+    ) -> (StatusCode, Value) {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path.replace("{id}", id))
+            .header("authorization", format!("Bearer {}", self.access));
+        if body.is_some() {
+            request = request.header("content-type", "application/json");
+        }
+        let body = body.map_or_else(Body::empty, |body| Body::from(body.to_string()));
+        let request = request.body(body).expect("valid");
+        let response = self.app.clone().oneshot(request).await;
+        let response = response.expect("never fails");
+        if response.status() == StatusCode::NO_CONTENT {
+            return (StatusCode::NO_CONTENT, Value::Null);
+        }
+        let (status, body) = read(response).await;
+        check_response(&method.to_lowercase(), path, status, &body);
+        (status, body)
+    }
+}
+
 pub async fn read(response: Response) -> (StatusCode, Value) {
     let status = response.status();
     let bytes = to_bytes(response.into_body(), usize::MAX)
@@ -147,7 +211,8 @@ fn check(pointer: &str, body: &Value) {
     assert!(root.pointer(&schema).is_some(), "the spec has no {schema}");
 
     // Keep the whole spec as the root, so `#/components/...` references resolve.
-    root["$ref"] = json!(format!("#{schema}"));
+    let uri = schema.replace('{', "%7B").replace('}', "%7D");
+    root["$ref"] = json!(format!("#{uri}"));
     let validator = jsonschema::validator_for(&root).expect("schema compiles");
     let errors: Vec<String> = validator.iter_errors(body).map(|e| e.to_string()).collect();
     assert!(errors.is_empty(), "{pointer}: {errors:?}");

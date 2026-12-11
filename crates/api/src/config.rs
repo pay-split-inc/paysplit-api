@@ -192,7 +192,14 @@ impl Config {
             secret: self.otp_secret.clone(),
             lifetime: self.otp_lifetime,
             max_tries: self.otp_max_tries,
-            resend_after: self.otp_resend_after,
+        }
+    }
+
+    #[must_use]
+    pub fn resend_code(&self) -> Limit {
+        Limit {
+            max: 1,
+            window: self.otp_resend_after,
         }
     }
 

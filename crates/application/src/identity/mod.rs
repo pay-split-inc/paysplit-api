@@ -7,6 +7,7 @@ use uuid::Uuid;
 pub mod emails;
 pub mod otp;
 pub mod sign_up;
+pub mod verify_email;
 
 /// Where a request came from, for the history of who did what.
 #[derive(Debug, Clone)]

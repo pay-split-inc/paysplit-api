@@ -9,6 +9,8 @@ pub mod middleware;
 pub mod routes;
 pub mod telemetry;
 
+use std::time::Duration;
+
 use anyhow::{Context, ensure};
 use axum::Router;
 use infrastructure::{
@@ -22,7 +24,7 @@ use infrastructure::{
 };
 
 use crate::{
-    config::Config, error::ApiError, middleware::HttpSettings,
+    config::Config, error::ApiError, limits::Limit, middleware::HttpSettings,
     routes::auth::sign_up::SignUpSettings,
 };
 
@@ -37,6 +39,8 @@ pub struct AppState {
     pub accounts: PostgresAccounts,
     pub hasher: Argon2Hasher,
     pub sign_up: SignUpSettings,
+    /// The wait between one code and the next.
+    pub resend_code: Limit,
 }
 
 impl AppState {
@@ -50,6 +54,10 @@ impl AppState {
             config.password_min_characters >= 8,
             "PASSWORD_MIN_CHARACTERS must be at least 8"
         );
+        ensure!(
+            config.otp_resend_after >= Duration::from_secs(1),
+            "OTP_RESEND_AFTER must be at least 1s"
+        );
         let jobs = jobs::insert_only(&system).context("job client")?;
 
         Ok(Self {
@@ -58,6 +66,7 @@ impl AppState {
             hasher: Argon2Hasher::new(&config.hash()).context("invalid PASSWORD_HASH_*")?,
             accounts: PostgresAccounts::new(system.clone(), jobs),
             sign_up: config.sign_up(),
+            resend_code: config.resend_code(),
             limiter: RateLimiter::new(redis),
             db,
             system,

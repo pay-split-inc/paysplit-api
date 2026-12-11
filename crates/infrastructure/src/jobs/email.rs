@@ -109,7 +109,6 @@ mod tests {
             secret: SecretString::from("a test secret of thirty-two chars!!"),
             lifetime: Duration::from_mins(10),
             max_tries: 5,
-            resend_after: Duration::from_mins(1),
         };
         RedisOtpStore::new(connect_for_tests(), settings).expect("valid settings")
     }

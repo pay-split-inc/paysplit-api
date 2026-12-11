@@ -83,8 +83,98 @@ paths:
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/auth/verify-email:
+    post:
+      operationId: verifyEmail
+      tags: [auth]
+      summary: Confirm an email address
+      description: |
+        Checks the emailed code and the account's password, and makes the account active.
+        It doesn't sign the user in. Safe to repeat: an active account with the right
+        password gets the same answer, whatever the code.
+
+        `incorrect_details` never says which part was wrong, or whether the account exists.
+        Several in a row lock the address out, for longer each time. A code also stops
+        working after a few wrong tries.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VerifyEmail" }
+            example:
+              email: ada@example.com
+              password: plum-tiger-90
+              code: "123456"
+      responses:
+        "200":
+          description: The account is active.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties:
+                  status: { type: string, const: verified }
+        "400": { $ref: "#/components/responses/InvalidBody" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/InvalidFieldsOrDetails" }
+        "429": { $ref: "#/components/responses/RateLimitedOrLocked" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/auth/resend-code:
+    post:
+      operationId: resendCode
+      tags: [auth]
+      summary: Email a new code
+      description: |
+        Sends a new code if the address has an account waiting to be confirmed. The old code
+        stops working. The answer is the same for every address.
+
+        One a minute per address, unless the server is set differently. Also counts towards
+        the limits on signing up.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResendCode" }
+            example:
+              email: ada@example.com
+      responses:
+        "202":
+          description: Accepted. If an account is waiting, a code is on its way.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties:
+                  status: { type: string, const: check_email }
+        "400": { $ref: "#/components/responses/InvalidBody" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/InvalidFields" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 components:
   responses:
+    InvalidFieldsOrDetails:
+      description: "Some fields need fixing, or the details are wrong. Codes: `invalid_fields`, `incorrect_details`."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    RateLimitedOrLocked:
+      description: "Too many requests, or too many wrong tries. Codes: `rate_limited`, `locked`."
+      headers:
+        Retry-After:
+          description: Seconds to wait before trying again.
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     InvalidBody:
       description: "The body isn't valid JSON, or has missing, extra or wrongly typed fields. Code: `invalid_body`."
       content:
@@ -147,6 +237,20 @@ components:
           description: |
             At least 12 characters, unless the server is set differently. Must not contain
             the email's name or a common password.
+    VerifyEmail:
+      type: object
+      additionalProperties: false
+      required: [email, password, code]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, format: password, writeOnly: true }
+        code: { type: string, pattern: "^[0-9]{6}$" }
+    ResendCode:
+      type: object
+      additionalProperties: false
+      required: [email]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
     FieldError:
       type: object
       additionalProperties: false
@@ -182,6 +286,8 @@ components:
                 - unsupported_media_type
                 - invalid_fields
                 - rate_limited
+                - incorrect_details
+                - locked
                 - unavailable
             message:
               type: string

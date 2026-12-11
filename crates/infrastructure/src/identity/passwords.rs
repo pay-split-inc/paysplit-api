@@ -6,10 +6,10 @@ use application::{
 };
 use argon2::{
     Algorithm, Argon2, Params, Version,
-    password_hash::{PasswordHasher as _, phc},
+    password_hash::{Error, PasswordHasher as _, PasswordVerifier, phc},
 };
 use domain::identity::NewPassword;
-use secrecy::ExposeSecret;
+use secrecy::{ExposeSecret, SecretString};
 use tokio::sync::Semaphore;
 
 #[derive(Debug, Clone)]
@@ -52,25 +52,62 @@ impl Argon2Hasher {
     }
 }
 
-impl PasswordHasher for Argon2Hasher {
-    async fn hash(&self, password: &NewPassword) -> Result<PasswordHash, Unavailable> {
+impl Argon2Hasher {
+    async fn hash_secret(&self, password: &SecretString) -> Result<PasswordHash, Unavailable> {
+        let hash = self.run(password, |argon2, password| {
+            let hash: phc::PasswordHash = argon2.hash_password(password)?;
+            Ok(hash.to_string())
+        });
+        Ok(PasswordHash(hash.await?.into()))
+    }
+
+    /// Argon2 is slow on purpose, so `work` runs away from the threads that answer
+    /// requests, once it's our turn.
+    async fn run<T: Send + 'static>(
+        &self,
+        password: &SecretString,
+        work: impl FnOnce(Argon2<'_>, &[u8]) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, Unavailable> {
         let turn = Arc::clone(&self.turns).acquire_owned().await;
         let turn = turn.map_err(Unavailable::new)?;
 
-        let (params, secret) = (self.params.clone(), password.secret().clone());
-        // Slow on purpose, so it runs away from the threads that answer requests.
-        let hash = tokio::task::spawn_blocking(move || {
+        let (params, password) = (self.params.clone(), password.clone());
+        tokio::task::spawn_blocking(move || {
             let _turn = turn; // held until the work ends, even if nobody waits for it
             let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
-            let hash: Result<phc::PasswordHash, _> =
-                argon2.hash_password(secret.expose_secret().as_bytes());
-            hash.map(|hash| hash.to_string())
+            work(argon2, password.expose_secret().as_bytes())
         })
         .await
         .map_err(Unavailable::new)?
-        .map_err(Unavailable::new)?;
+        .map_err(Unavailable::new)
+    }
+}
 
-        Ok(PasswordHash(hash.into()))
+impl PasswordHasher for Argon2Hasher {
+    async fn hash(&self, password: &NewPassword) -> Result<PasswordHash, Unavailable> {
+        self.hash_secret(password.secret()).await
+    }
+
+    async fn matches(
+        &self,
+        password: &SecretString,
+        hash: Option<&PasswordHash>,
+    ) -> Result<bool, Unavailable> {
+        let Some(hash) = hash else {
+            self.hash_secret(password).await?;
+            return Ok(false);
+        };
+        let hash = hash.0.clone();
+        self.run(password, move |_, password| {
+            let hash = phc::PasswordHash::new(hash.expose_secret())?;
+            // The hash remembers the settings it was made with.
+            match Argon2::default().verify_password(password, &hash) {
+                Ok(()) => Ok(true),
+                Err(Error::PasswordInvalid) => Ok(false),
+                Err(err) => Err(err),
+            }
+        })
+        .await
     }
 }
 
@@ -84,14 +121,10 @@ pub(super) const FOR_TESTS: HashSettings = HashSettings {
 
 #[cfg(test)]
 mod tests {
-    use argon2::{
-        Argon2,
-        password_hash::{PasswordVerifier, phc},
-    };
     use domain::identity::{Email, NewPassword, PasswordPolicy};
     use secrecy::ExposeSecret;
 
-    use super::{Argon2Hasher, FOR_TESTS, HashSettings, PasswordHasher};
+    use super::{Argon2Hasher, FOR_TESTS, HashSettings, PasswordHash, PasswordHasher};
 
     fn password() -> NewPassword {
         let email = Email::parse("ada@x.com").expect("valid");
@@ -104,15 +137,31 @@ mod tests {
         let hasher = Argon2Hasher::new(&FOR_TESTS).expect("valid");
         let hash = hasher.hash(&password()).await.expect("hashed");
         let again = hasher.hash(&password()).await.expect("hashed");
-        let hash = hash.0.expose_secret();
+        let (hash, text) = (&hash, hash.0.expose_secret());
 
-        assert!(hash.starts_with("$argon2id$"));
-        assert_ne!(hash, again.0.expose_secret(), "every hash has its own salt");
+        assert!(text.starts_with("$argon2id$"));
+        assert_ne!(text, again.0.expose_secret(), "every hash has its own salt");
+        assert!(matches(&hasher, "plum-tiger-90", Some(hash)).await);
+        assert!(!matches(&hasher, "plum-tiger-91", Some(hash)).await);
+        assert!(!matches(&hasher, "plum-tiger-90", None).await);
+    }
 
-        let hash = phc::PasswordHash::new(hash).expect("valid hash");
-        let matches = |guess: &[u8]| Argon2::default().verify_password(guess, &hash).is_ok();
-        assert!(matches(b"plum-tiger-90"));
-        assert!(!matches(b"plum-tiger-91"));
+    #[tokio::test]
+    async fn old_hashes_still_match_after_the_settings_change() {
+        let old = Argon2Hasher::new(&FOR_TESTS).expect("valid");
+        let hash = old.hash(&password()).await.expect("hashed");
+        let new = Argon2Hasher::new(&HashSettings {
+            memory_kib: 128,
+            ..FOR_TESTS
+        });
+
+        let new = new.expect("valid");
+        assert!(matches(&new, "plum-tiger-90", Some(&hash)).await);
+    }
+
+    async fn matches(hasher: &Argon2Hasher, guess: &str, hash: Option<&PasswordHash>) -> bool {
+        let matches = hasher.matches(&guess.into(), hash).await;
+        matches.expect("checked")
     }
 
     #[test]

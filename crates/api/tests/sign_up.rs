@@ -1,31 +1,16 @@
 mod common;
 
-use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+use std::net::IpAddr;
 
-use axum::{
-    Router,
-    body::Body,
-    extract::ConnectInfo,
-    http::{Request, StatusCode},
-    response::Response,
+use axum::{Router, http::StatusCode, response::Response};
+use common::{
+    app, app_with, check_request, check_response, new_email, new_ip, read, unreachable_pool,
 };
-use common::{app, app_with, check_request, check_response, read, unreachable_pool};
 use infrastructure::postgres;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use tower::ServiceExt;
-use uuid::Uuid;
 
 const PATH: &str = "/v1/auth/sign-up";
-
-/// Limits outlive a test run, so every test brings its own addresses.
-fn new_email() -> String {
-    format!("{}@x.com", Uuid::new_v4())
-}
-
-fn new_ip() -> IpAddr {
-    Ipv6Addr::from(Uuid::new_v4().as_u128()).into()
-}
 
 fn ada(email: &str) -> Value {
     json!({
@@ -37,21 +22,11 @@ fn ada(email: &str) -> Value {
 }
 
 async fn post(app: &Router, ip: IpAddr, body: &Value) -> Response {
-    let mut request = Request::post(PATH)
-        .header("content-type", "application/json")
-        .header("user-agent", "Firefox")
-        .body(Body::from(body.to_string()))
-        .expect("valid");
-    let connected = ConnectInfo(SocketAddr::from((ip, 5000)));
-    request.extensions_mut().insert(connected);
-    app.clone().oneshot(request).await.expect("never fails")
+    common::post(app, PATH, ip, body).await
 }
 
-/// Sign up from a new address, and check the answer against the spec.
 async fn sign_up(app: &Router, body: &Value) -> (StatusCode, Value) {
-    let (status, answer) = read(post(app, new_ip(), body).await).await;
-    check_response("post", PATH, status, &answer);
-    (status, answer)
+    common::post_checked(app, PATH, body).await
 }
 
 async fn count(pool: &PgPool, table: &'static str) -> i64 {

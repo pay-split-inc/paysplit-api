@@ -1,19 +1,24 @@
 //! Helpers for the API tests.
 #![allow(dead_code, reason = "each test file uses a different subset")]
 
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+
 use api::{AppState, config::Config};
 use axum::{
     Router,
     body::{Body, to_bytes},
+    extract::ConnectInfo,
     http::{Request, StatusCode},
     response::Response,
 };
 use infrastructure::{
+    otp::RedisOtpStore,
     postgres::{self, AppPool, PgPool, SystemPool},
     redis,
 };
 use serde_json::{Value, json};
 use tower::ServiceExt; // `.oneshot()`: one request, no real server
+use uuid::Uuid;
 
 pub fn app(pool: PgPool) -> Router {
     app_with(pool, &[])
@@ -26,6 +31,13 @@ pub fn app_with(pool: PgPool, changes: &[(&str, Value)]) -> Router {
     let (db, system) = (AppPool::new(pool.clone()), SystemPool::new(pool));
     let state = AppState::new(&config, db, system, redis).expect("valid settings");
     api::app(state, config.http())
+}
+
+/// The same codes as the app's.
+pub fn otps() -> RedisOtpStore {
+    let config = config(&[]);
+    let redis = redis::connect(&config.redis_url, &config.redis()).expect("valid URL");
+    RedisOtpStore::new(redis, config.otp()).expect("valid settings")
 }
 
 /// The default settings, but with password hashes that are weak and fast.
@@ -63,6 +75,34 @@ pub async fn send(app: Router, method: &str, path: &str) -> (StatusCode, Value) 
         .body(Body::empty())
         .expect("valid request");
     read(app.oneshot(request).await.expect("never fails")).await
+}
+
+/// Limits outlive a test run, so every test brings its own addresses.
+pub fn new_email() -> String {
+    format!("{}@x.com", Uuid::new_v4())
+}
+
+pub fn new_ip() -> IpAddr {
+    Ipv6Addr::from(Uuid::new_v4().as_u128()).into()
+}
+
+/// Send JSON from the address `ip`.
+pub async fn post(app: &Router, path: &str, ip: IpAddr, body: &Value) -> Response {
+    let mut request = Request::post(path)
+        .header("content-type", "application/json")
+        .header("user-agent", "Firefox")
+        .body(Body::from(body.to_string()))
+        .expect("valid");
+    let connected = ConnectInfo(SocketAddr::from((ip, 5000)));
+    request.extensions_mut().insert(connected);
+    app.clone().oneshot(request).await.expect("never fails")
+}
+
+/// Send JSON from a new address, and check the answer against the spec.
+pub async fn post_checked(app: &Router, path: &str, body: &Value) -> (StatusCode, Value) {
+    let (status, answer) = read(post(app, path, new_ip(), body).await).await;
+    check_response("post", path, status, &answer);
+    (status, answer)
 }
 
 pub async fn read(response: Response) -> (StatusCode, Value) {

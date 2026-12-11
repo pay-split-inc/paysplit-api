@@ -31,6 +31,10 @@ pub enum ApiError {
     InvalidFields(Vec<FieldError>),
     #[error("too many requests")]
     RateLimited { retry_after: Duration },
+    #[error("a password or code is wrong")]
+    IncorrectDetails,
+    #[error("locked after too many failures")]
+    Locked { retry_after: Duration },
     #[error("something we depend on is unavailable")]
     Unavailable(#[source] BoxError),
     #[error("the handler took too long")]
@@ -84,6 +88,8 @@ enum ErrorCode {
     InvalidBody,
     InvalidFields,
     RateLimited,
+    IncorrectDetails,
+    Locked,
     Unavailable,
     TimedOut,
     Internal,
@@ -141,6 +147,16 @@ impl ApiError {
                 ErrorCode::RateLimited,
                 "Too many requests. Try again later.",
             ),
+            Self::IncorrectDetails => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                ErrorCode::IncorrectDetails,
+                "Those details aren't right.",
+            ),
+            Self::Locked { .. } => (
+                StatusCode::TOO_MANY_REQUESTS,
+                ErrorCode::Locked,
+                "Too many wrong tries. Try again later.",
+            ),
             Self::Unavailable(_) => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 ErrorCode::Unavailable,
@@ -170,7 +186,9 @@ impl IntoResponse for ApiError {
         }
 
         let retry_after = match &self {
-            Self::RateLimited { retry_after } => Some(retry_after.as_secs() + 1), // round up
+            Self::RateLimited { retry_after } | Self::Locked { retry_after } => {
+                Some(retry_after.as_secs() + 1)
+            } // round up
             _ => None,
         };
         let fields = match self {

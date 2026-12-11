@@ -1,7 +1,5 @@
 //! One-time codes, emailed to people to prove an address is theirs.
 
-use std::time::Duration;
-
 use domain::identity::UserId;
 use secrecy::SecretString;
 
@@ -14,22 +12,9 @@ pub enum OtpPurpose {
     ResetPassword,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SendPermission {
-    Granted,
-    Wait(Duration),
-}
-
 /// A code has few tries, but a new code brings new ones. So whoever calls `verify`
 /// must also count wrong codes towards a lockout.
 pub trait OtpStore: Send + Sync {
-    /// Ask before sending a code. Yes starts the wait before the next one.
-    fn ask_to_send(
-        &self,
-        purpose: OtpPurpose,
-        user: UserId,
-    ) -> impl Future<Output = Result<SendPermission, Unavailable>> + Send;
-
     /// Make a code. Any earlier one stops working.
     fn issue(
         &self,

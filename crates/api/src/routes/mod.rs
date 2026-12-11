@@ -33,5 +33,15 @@ pub fn all() -> Vec<Route> {
             path: "/v1/auth/sign-up",
             handler: post(auth::sign_up::sign_up),
         },
+        Route {
+            method: "post",
+            path: "/v1/auth/verify-email",
+            handler: post(auth::verify_email::verify_email),
+        },
+        Route {
+            method: "post",
+            path: "/v1/auth/resend-code",
+            handler: post(auth::resend_code::resend_code),
+        },
     ]
 }

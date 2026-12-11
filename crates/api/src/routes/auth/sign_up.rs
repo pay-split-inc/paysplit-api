@@ -5,8 +5,9 @@ use application::identity::{
 use axum::{Extension, Json, extract::State, http::StatusCode};
 use domain::identity::{Email, NameError, NewPassword, PasswordError, PasswordPolicy, PersonName};
 use secrecy::SecretString;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
+use super::{Outcome, parse_email};
 use crate::{
     AppState,
     body::JsonBody,
@@ -30,32 +31,35 @@ pub struct SignUpRequest {
     password: SecretString,
 }
 
-#[derive(Debug, Serialize)]
-pub struct SignUpResponse {
-    status: &'static str,
-}
-
 /// `POST /v1/auth/sign-up`. Nothing in the answer, limits included, may reveal whether
 /// the address already has an account.
 pub async fn sign_up(
     State(state): State<AppState>,
     Extension(caller): Extension<Caller>,
     JsonBody(request): JsonBody<SignUpRequest>,
-) -> Result<(StatusCode, Json<SignUpResponse>), ApiError> {
+) -> Result<(StatusCode, Json<Outcome>), ApiError> {
     let settings = state.sign_up;
     let (account, password) = validate(request, settings.password)?;
 
-    let network = network(caller.ip);
-    enforce(&state.limiter, "sign-up-ip", &network, settings.per_ip).await?;
-    let email = account.email.as_str();
-    enforce(&state.limiter, "sign-up-email", email, settings.per_email).await?;
+    limit(&state, &caller, &account.email).await?;
 
     sign_up::sign_up(&state.accounts, &state.hasher, &account, &password, &caller).await?;
 
-    let body = SignUpResponse {
-        status: "check_email",
-    };
-    Ok((StatusCode::ACCEPTED, Json(body)))
+    Ok((StatusCode::ACCEPTED, Json(Outcome::CHECK_EMAIL)))
+}
+
+/// How often someone may have us send an email.
+pub(super) async fn limit(
+    state: &AppState,
+    caller: &Caller,
+    email: &Email,
+) -> Result<(), ApiError> {
+    let SignUpSettings {
+        per_ip, per_email, ..
+    } = state.sign_up;
+    let (limiter, network) = (&state.limiter, network(caller.ip));
+    enforce(limiter, "sign-up-ip", &network, per_ip).await?;
+    enforce(limiter, "sign-up-email", email.as_str(), per_email).await
 }
 
 /// Reports every bad field at once, not just the first.
@@ -66,7 +70,7 @@ fn validate(
     let first_name =
         PersonName::parse(&request.first_name).map_err(|err| bad_name("first_name", err));
     let last_name = PersonName::parse(&request.last_name).map_err(|err| bad_name("last_name", err));
-    let email = Email::parse(&request.email).map_err(|_| bad_email());
+    let email = parse_email(&request.email);
     // The password is compared with the email, so it has to wait for a good one.
     let password = email.as_ref().ok().map(|email| {
         policy
@@ -107,10 +111,6 @@ fn bad_name(field: &'static str, err: NameError) -> FieldError {
         ),
     };
     FieldError::new(field, code, message)
-}
-
-fn bad_email() -> FieldError {
-    FieldError::new("email", FieldCode::Invalid, "Enter a valid email address.")
 }
 
 fn bad_password(err: PasswordError, policy: PasswordPolicy) -> FieldError {

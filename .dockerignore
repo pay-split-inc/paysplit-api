@@ -1,0 +1,6 @@
+# Only what the build needs, so nothing secret can end up in an image.
+*
+!Cargo.toml
+!Cargo.lock
+!crates
+!migrations

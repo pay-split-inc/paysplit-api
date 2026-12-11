@@ -3,8 +3,12 @@
 # before the first deploy. Running it again replaces both passwords.
 set -euo pipefail
 
-read -rsp 'Public database URL (hidden as you paste): ' owner_url
+read -rsp "The database owner's URL (hidden as you paste): " owner_url
 echo
+
+# Jobs and migrations need a direct connection, not a pooled one.
+owner_url=${owner_url/-pooler./.}
+address=${owner_url#*@}
 
 PGURL=$owner_url
 APP_PASSWORD=$(openssl rand -hex 32)
@@ -27,8 +31,8 @@ COMMIT;
 SQL
 
 cat <<DONE
-Done. Keep these in Bitwarden, then add them to the API's settings:
+Done. Keep these in Bitwarden, and add them to the API's settings on the host:
 
-APP_PASSWORD=$APP_PASSWORD
-SYSTEM_PASSWORD=$SYSTEM_PASSWORD
+DATABASE_APP_URL=postgres://paysplit_app:$APP_PASSWORD@$address
+DATABASE_SYSTEM_URL=postgres://paysplit_system:$SYSTEM_PASSWORD@$address
 DONE

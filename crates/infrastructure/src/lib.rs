@@ -3,6 +3,7 @@
 pub mod email;
 pub mod identity;
 pub mod jobs;
+pub mod ledger;
 pub mod lockout;
 pub mod otp;
 pub mod postgres;

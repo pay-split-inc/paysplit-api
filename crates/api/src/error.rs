@@ -9,6 +9,7 @@ use axum::{
     http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
+use infrastructure::identity::AccessTokenError;
 use serde::Serialize;
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
@@ -33,6 +34,14 @@ pub enum ApiError {
     RateLimited { retry_after: Duration },
     #[error("a password or code is wrong")]
     IncorrectDetails,
+    #[error("not signed in")]
+    Unauthenticated,
+    #[error("the email isn't verified yet")]
+    EmailNotVerified,
+    #[error("the account is suspended")]
+    AccountSuspended,
+    #[error("can't make an access token")]
+    AccessToken(#[from] AccessTokenError),
     #[error("locked after too many failures")]
     Locked { retry_after: Duration },
     #[error("something we depend on is unavailable")]
@@ -90,6 +99,9 @@ enum ErrorCode {
     RateLimited,
     IncorrectDetails,
     Locked,
+    Unauthenticated,
+    EmailNotVerified,
+    AccountSuspended,
     Unavailable,
     TimedOut,
     Internal,
@@ -157,6 +169,21 @@ impl ApiError {
                 ErrorCode::Locked,
                 "Too many wrong tries. Try again later.",
             ),
+            Self::Unauthenticated => (
+                StatusCode::UNAUTHORIZED,
+                ErrorCode::Unauthenticated,
+                "Sign in first.",
+            ),
+            Self::EmailNotVerified => (
+                StatusCode::FORBIDDEN,
+                ErrorCode::EmailNotVerified,
+                "Verify your email address first.",
+            ),
+            Self::AccountSuspended => (
+                StatusCode::FORBIDDEN,
+                ErrorCode::AccountSuspended,
+                "This account is suspended.",
+            ),
             Self::Unavailable(_) => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 ErrorCode::Unavailable,
@@ -167,7 +194,7 @@ impl ApiError {
                 ErrorCode::TimedOut,
                 "That took too long. Try again shortly.",
             ),
-            Self::Internal => (
+            Self::Internal | Self::AccessToken(_) => (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 ErrorCode::Internal,
                 "Something went wrong on our side.",
@@ -185,10 +212,11 @@ impl IntoResponse for ApiError {
             tracing::error!(error = ?self, "request failed");
         }
 
+        let unauthenticated = matches!(self, Self::Unauthenticated);
         let retry_after = match &self {
             Self::RateLimited { retry_after } | Self::Locked { retry_after } => {
-                Some(retry_after.as_secs() + 1)
-            } // round up
+                Some(retry_after.as_secs() + 1) // round up
+            }
             _ => None,
         };
         let fields = match self {
@@ -201,6 +229,12 @@ impl IntoResponse for ApiError {
             fields,
         };
         let mut response = (status, Json(ErrorBody { error })).into_response();
+        if unauthenticated {
+            let scheme = HeaderValue::from_static("Bearer");
+            response
+                .headers_mut()
+                .insert(header::WWW_AUTHENTICATE, scheme);
+        }
         if let Some(seconds) = retry_after {
             let seconds = HeaderValue::from(seconds);
             response.headers_mut().insert(header::RETRY_AFTER, seconds);

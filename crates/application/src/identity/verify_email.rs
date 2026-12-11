@@ -5,24 +5,13 @@ use secrecy::SecretString;
 
 use super::{
     Caller,
+    credentials::{Credentials, check_password},
     otp::{OtpPurpose, OtpStore},
     sign_up::{PasswordHash, PasswordHasher},
 };
 use crate::Unavailable;
 
-#[derive(Debug, Clone)]
-pub struct Registered {
-    pub id: UserId,
-    pub status: UserStatus,
-    pub password: PasswordHash,
-}
-
-pub trait Verifications: Send + Sync {
-    fn find(
-        &self,
-        email: &Email,
-    ) -> impl Future<Output = Result<Option<Registered>, Unavailable>> + Send;
-
+pub trait Verifications: Credentials {
     /// Make a pending user active. No, if they've stopped being pending, or their
     /// password is no longer `password`: someone may have just signed up again.
     fn activate(
@@ -50,11 +39,8 @@ pub async fn verify_email(
     code: &str,
     caller: &Caller,
 ) -> Result<bool, Unavailable> {
-    let user = accounts.find(email).await?;
-    let hash = user.as_ref().map(|user| &user.password);
     // Checked first, so nobody without the password can use up the owner's code.
-    let matches = hasher.matches(password, hash).await?;
-    let Some(user) = user.filter(|_| matches) else {
+    let Some(user) = check_password(accounts, hasher, email, password).await? else {
         return Ok(false);
     };
 

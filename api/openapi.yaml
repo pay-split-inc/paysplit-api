@@ -13,6 +13,8 @@ tags:
     description: Is the service up?
   - name: auth
     description: Accounts and signing in.
+  - name: users
+    description: People and their details.
 paths:
   /healthz:
     get:
@@ -159,8 +161,126 @@ paths:
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/auth/login:
+    post:
+      operationId: logIn
+      tags: [auth]
+      summary: Log in
+      description: |
+        Starts a session. Use the access token from the answer as `Authorization: Bearer ...`,
+        and call `/v1/auth/refresh` for a new one before it expires.
+
+        `incorrect_details` is the same whether or not the account exists. Several in a row
+        lock the address out, for longer each time; `/v1/auth/verify-email` counts towards
+        the same limit. Only the right password is told that an account is unverified or
+        suspended.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LogIn" }
+            example:
+              email: ada@example.com
+              password: plum-tiger-90
+      responses:
+        "200":
+          description: Logged in.
+          headers:
+            Set-Cookie:
+              description: |
+                `paysplit_refresh`, the refresh token. Scripts can't read it, and the browser
+                sends it only to us.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Bearer" }
+        "400": { $ref: "#/components/responses/InvalidBody" }
+        "403": { $ref: "#/components/responses/NotAllowedIn" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/InvalidFieldsOrDetails" }
+        "429": { $ref: "#/components/responses/RateLimitedOrLocked" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/auth/refresh:
+    post:
+      operationId: refresh
+      tags: [auth]
+      summary: Get a new access token
+      description: |
+        Needs no body: the browser sends the `paysplit_refresh` cookie, and gets a new one.
+        Each works once, except that calls within 20 seconds of each other get the same
+        answer, so tabs can refresh at the same time. Using an older one ends the session.
+      security: [{ refreshCookie: [] }]
+      responses:
+        "200":
+          description: Still logged in.
+          headers:
+            Set-Cookie:
+              description: |
+                `paysplit_refresh`, the refresh token. Scripts can't read it, and the browser
+                sends it only to us.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Bearer" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/auth/logout:
+    post:
+      operationId: logOut
+      tags: [auth]
+      summary: Log out
+      description: Ends this session at once. Other devices stay logged in.
+      security: [{ accessToken: [] }]
+      responses:
+        "204":
+          description: Logged out.
+          headers:
+            Set-Cookie:
+              description: Deletes `paysplit_refresh`.
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/me:
+    get:
+      operationId: getMe
+      tags: [users]
+      summary: Your own details
+      description: The details of whoever is logged in.
+      security: [{ accessToken: [] }]
+      responses:
+        "200":
+          description: Your details.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 components:
+  securitySchemes:
+    accessToken: { type: http, scheme: bearer, bearerFormat: JWT }
+    refreshCookie: { type: apiKey, in: cookie, name: paysplit_refresh }
   responses:
+    Unauthenticated:
+      description: "Not logged in, or not any more. Code: `unauthenticated`."
+      headers:
+        WWW-Authenticate:
+          schema: { type: string, const: Bearer }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotAllowedIn:
+      description: "The password is right, but the account can't be used. Codes: `email_not_verified`, `account_suspended`."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     InvalidFieldsOrDetails:
       description: "Some fields need fixing, or the details are wrong. Codes: `invalid_fields`, `incorrect_details`."
       content:
@@ -245,6 +365,32 @@ components:
         email: { type: string, format: email, maxLength: 254 }
         password: { type: string, format: password, writeOnly: true }
         code: { type: string, pattern: "^[0-9]{6}$" }
+    LogIn:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, format: password, writeOnly: true }
+    Bearer:
+      type: object
+      additionalProperties: false
+      required: [access_token, token_type, expires_in]
+      properties:
+        access_token: { type: string }
+        token_type: { type: string, const: Bearer }
+        expires_in: { type: integer, minimum: 1, description: Seconds until it expires. }
+    Me:
+      type: object
+      additionalProperties: false
+      required: [id, email, first_name, last_name, country, phone]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string }
+        first_name: { type: string }
+        last_name: { type: string }
+        country: { type: [string, "null"], description: "Two letters, such as NG. Null until filled in." }
+        phone: { type: [string, "null"], description: "International, such as +2348012345678. Null until filled in." }
     ResendCode:
       type: object
       additionalProperties: false
@@ -288,6 +434,9 @@ components:
                 - rate_limited
                 - incorrect_details
                 - locked
+                - unauthenticated
+                - email_not_verified
+                - account_suspended
                 - unavailable
             message:
               type: string

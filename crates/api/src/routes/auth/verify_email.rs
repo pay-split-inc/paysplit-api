@@ -3,7 +3,7 @@ use axum::{Extension, Json, extract::State};
 use secrecy::SecretString;
 use serde::Deserialize;
 
-use super::{Outcome, parse_email};
+use super::{Outcome, parse_email, wrong_details};
 use crate::{
     AppState,
     body::JsonBody,
@@ -52,7 +52,7 @@ pub async fn verify_email(
     .await?;
 
     if !verified {
-        return Err(limits::count_failure(&state.lockout, SIGN_IN, email.as_str()).await);
+        return Err(wrong_details(&state, &email, &caller).await);
     }
     limits::forget_failures(&state.lockout, SIGN_IN, email.as_str()).await?;
     Ok(Json(Outcome::VERIFIED))

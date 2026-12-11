@@ -1,50 +1,70 @@
 use application::identity::Caller;
-use domain::identity::{Email, UserId};
+use domain::identity::{Email, SessionId, UserId};
 use sqlx::PgConnection;
 
-/// Add to the history that someone who isn't signed in did something to an account.
-pub(super) async fn record_anonymous(
-    db: &mut PgConnection,
-    event: &str,
-    outcome: &str,
-    subject: UserId,
-    email: &Email,
-    caller: &Caller,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO auth_events
-            (event_type, outcome, actor_type, subject_user_id, identifier_masked,
-             ip, user_agent, request_id)
-         VALUES ($1, $2, 'anonymous', $3, left($4, 100), $5::inet, left($6, 512), $7)",
-    )
-    .bind(event)
-    .bind(outcome)
-    .bind(subject.0)
-    .bind(email.masked())
-    .bind(caller.ip.map(|ip| ip.to_string()))
-    .bind(caller.user_agent.as_deref())
-    .bind(caller.request_id.to_string())
-    .execute(db)
-    .await
-    .map(|_| ())
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Actor {
+    /// Someone who isn't signed in.
+    Anonymous,
+    User(UserId),
+    /// Ourselves.
+    System,
 }
 
-/// Add to the history that we did something to an account ourselves.
-pub(super) async fn record_by_system(
-    db: &mut PgConnection,
-    event: &str,
-    subject: UserId,
-    email: &Email,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO auth_events
-            (event_type, outcome, actor_type, subject_user_id, identifier_masked)
-         VALUES ($1, 'success', 'system', $2, left($3, 100))",
-    )
-    .bind(event)
-    .bind(subject.0)
-    .bind(email.masked())
-    .execute(db)
-    .await
-    .map(|_| ())
+/// One line of the history of who did what.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Event<'a> {
+    pub kind: &'a str,
+    pub outcome: &'a str,
+    pub reason: Option<&'a str>,
+    pub actor: Actor,
+    /// Whose account it was done to.
+    pub subject: Option<UserId>,
+    pub session: Option<SessionId>,
+    pub email: Option<&'a Email>,
+    pub caller: Option<&'a Caller>,
+}
+
+impl Event<'_> {
+    /// A success, with everything else left out.
+    pub const fn success(kind: &str, actor: Actor) -> Event<'_> {
+        Event {
+            kind,
+            outcome: "success",
+            reason: None,
+            actor,
+            subject: None,
+            session: None,
+            email: None,
+            caller: None,
+        }
+    }
+
+    pub async fn record(self, db: &mut PgConnection) -> Result<(), sqlx::Error> {
+        let (actor, actor_id) = match self.actor {
+            Actor::Anonymous => ("anonymous", None),
+            Actor::User(user) => ("user", Some(user.0)),
+            Actor::System => ("system", None),
+        };
+        sqlx::query(
+            "INSERT INTO auth_events
+                (event_type, outcome, reason, actor_type, actor_user_id, subject_user_id,
+                 session_id, identifier_masked, ip, user_agent, request_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, left($8, 100), $9::inet, left($10, 512), $11)",
+        )
+        .bind(self.kind)
+        .bind(self.outcome)
+        .bind(self.reason)
+        .bind(actor)
+        .bind(actor_id)
+        .bind(self.subject.map(|user| user.0))
+        .bind(self.session.map(|session| session.0))
+        .bind(self.email.map(Email::masked))
+        .bind(self.caller.and_then(|c| c.ip).map(|ip| ip.to_string()))
+        .bind(self.caller.and_then(|c| c.user_agent.as_deref()))
+        .bind(self.caller.map(|c| c.request_id.to_string()))
+        .execute(db)
+        .await
+        .map(|_| ())
+    }
 }

@@ -2,15 +2,16 @@ use application::{
     Unavailable,
     identity::{
         Caller,
+        credentials::{Credentials, Registered},
         sign_up::{Accounts, NewAccount, PasswordHash},
-        verify_email::{Registered, Verifications},
+        verify_email::Verifications,
     },
 };
 use domain::identity::{Email, UserId, UserStatus};
 use secrecy::ExposeSecret;
 use uuid::Uuid;
 
-use super::events::record_anonymous;
+use super::events::{Actor, Event};
 use crate::{
     jobs::{
         Client,
@@ -79,16 +80,13 @@ impl Accounts for PostgresAccounts {
             .await
             .map_err(Unavailable::new)?;
 
-            record_anonymous(
-                &mut tx,
-                "registration_started",
-                "success",
-                UserId(id),
-                &account.email,
-                caller,
-            )
-            .await
-            .map_err(Unavailable::new)?;
+            let event = Event {
+                subject: Some(UserId(id)),
+                email: Some(&account.email),
+                caller: Some(caller),
+                ..Event::success("registration_started", Actor::Anonymous)
+            };
+            event.record(&mut tx).await.map_err(Unavailable::new)?;
 
             self.jobs
                 .insert(SendVerificationCode { user_id: id })
@@ -128,7 +126,7 @@ impl PostgresAccounts {
     }
 }
 
-impl Verifications for PostgresAccounts {
+impl Credentials for PostgresAccounts {
     async fn find(&self, email: &Email) -> Result<Option<Registered>, Unavailable> {
         let row: Option<(Uuid, String, String)> = sqlx::query_as(
             "SELECT id, status, password_hash
@@ -148,7 +146,9 @@ impl Verifications for PostgresAccounts {
         })
         .transpose()
     }
+}
 
+impl Verifications for PostgresAccounts {
     async fn activate(
         &self,
         user: UserId,
@@ -180,9 +180,13 @@ impl Verifications for PostgresAccounts {
             return Ok(false);
         }
 
-        record_anonymous(&mut tx, "email_verified", "success", user, email, caller)
-            .await
-            .map_err(Unavailable::new)?;
+        let event = Event {
+            subject: Some(user),
+            email: Some(email),
+            caller: Some(caller),
+            ..Event::success("email_verified", Actor::Anonymous)
+        };
+        event.record(&mut tx).await.map_err(Unavailable::new)?;
         tx.commit().await.map_err(Unavailable::new)?;
         Ok(true)
     }
@@ -207,6 +211,7 @@ impl Verifications for PostgresAccounts {
 mod tests {
     use application::identity::{
         Caller,
+        credentials::Credentials,
         sign_up::{Accounts, NewAccount, PasswordHash, sign_up},
         verify_email::Verifications,
     };

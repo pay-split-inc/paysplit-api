@@ -26,6 +26,7 @@ uuid = { version = "1.29", features = ["serde", "v4"] }
 argon2 = { version = "0.6", features = ["zeroize"] }
 hex = "0.4"
 hmac = "0.13"
+jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs"] }
 rand = "0.10"
 redis = { version = "1.8", default-features = false, features = [
     "connection-manager",
@@ -45,6 +46,7 @@ sqlx = { version = "0.9", default-features = false, features = [
 
 # http
 axum = "0.8"
+axum-extra = { version = "0.12", default-features = false, features = ["cookie"] }
 dotenvy = "0.15"
 humantime-serde = "1.1" # durations like "15m" in settings
 figment = { version = "0.10", features = ["env"] }
@@ -65,6 +67,7 @@ tokio = { version = "1.54", features = [
     "sync",
     "time",
 ] }
+time = { version = "0.3", default-features = false } # what cookies measure their age in
 tower-http = { version = "0.7", features = ["catch-panic", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }

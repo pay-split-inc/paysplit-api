@@ -20,6 +20,8 @@ use serde_json::{Value, json};
 use tower::ServiceExt; // `.oneshot()`: one request, no real server
 use uuid::Uuid;
 
+pub const TOKEN_SECRET: &str = "another test secret, long enough too";
+
 pub fn app(pool: PgPool) -> Router {
     app_with(pool, &[])
 }
@@ -50,6 +52,7 @@ fn config(changes: &[(&str, Value)]) -> Config {
         .merge(("database_system_url", "unused"))
         .merge(("redis_url", redis_url))
         .merge(("otp_secret", "a test secret of thirty-two chars!!"))
+        .merge(("token_secret", TOKEN_SECRET))
         .merge(("brevo_api_key", "unused"))
         .merge(("email_from", "unused"))
         .merge(("password_hash_memory_kib", 64));

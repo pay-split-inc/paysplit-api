@@ -4,7 +4,7 @@ use application::{
 };
 use domain::identity::{Email, UserId, UserStatus};
 
-use super::events::record_by_system;
+use super::events::{Actor, Event};
 use crate::postgres::SystemPool;
 
 #[derive(Debug, Clone)]
@@ -30,8 +30,11 @@ impl Contacts for PostgresContacts {
 
     async fn code_sent(&self, user: UserId, email: &Email) -> Result<(), Unavailable> {
         let mut db = self.0.pool().acquire().await.map_err(Unavailable::new)?;
-        record_by_system(&mut db, "verification_sent", user, email)
-            .await
-            .map_err(Unavailable::new)
+        let event = Event {
+            subject: Some(user),
+            email: Some(email),
+            ..Event::success("verification_sent", Actor::System)
+        };
+        event.record(&mut db).await.map_err(Unavailable::new)
     }
 }

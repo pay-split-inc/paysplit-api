@@ -1,8 +1,12 @@
 //! Every error response has one shape: `{"error": {"code": "...", "message": "..."}}`.
+//! Bad fields are listed next to the message.
 
+use std::time::Duration;
+
+use application::Unavailable;
 use axum::{
     Json,
-    http::StatusCode,
+    http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use serde::Serialize;
@@ -23,10 +27,50 @@ pub enum ApiError {
     NotJson,
     #[error("request body can't be understood")]
     InvalidBody,
+    #[error("some fields are wrong")]
+    InvalidFields(Vec<FieldError>),
+    #[error("too many requests")]
+    RateLimited { retry_after: Duration },
+    #[error("something we depend on is unavailable")]
+    Unavailable(#[source] BoxError),
     #[error("the handler took too long")]
     TimedOut,
     #[error("unexpected error")]
     Internal,
+}
+
+impl From<Unavailable> for ApiError {
+    fn from(err: Unavailable) -> Self {
+        Self::Unavailable(Box::new(err))
+    }
+}
+
+/// One thing wrong with a request, to show beside its input box.
+#[derive(Debug, Serialize)]
+pub struct FieldError {
+    field: &'static str,
+    code: FieldCode,
+    message: String,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldCode {
+    Required,
+    Invalid,
+    TooShort,
+    TooLong,
+    TooEasy,
+}
+
+impl FieldError {
+    pub fn new(field: &'static str, code: FieldCode, message: impl Into<String>) -> Self {
+        Self {
+            field,
+            code,
+            message: message.into(),
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -38,6 +82,9 @@ enum ErrorCode {
     PayloadTooLarge,
     UnsupportedMediaType,
     InvalidBody,
+    InvalidFields,
+    RateLimited,
+    Unavailable,
     TimedOut,
     Internal,
 }
@@ -51,6 +98,8 @@ struct ErrorBody {
 struct ErrorDetail {
     code: ErrorCode,
     message: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fields: Option<Vec<FieldError>>,
 }
 
 impl ApiError {
@@ -82,6 +131,21 @@ impl ApiError {
                 ErrorCode::InvalidBody,
                 "The request isn't valid JSON, or has the wrong fields.",
             ),
+            Self::InvalidFields(_) => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                ErrorCode::InvalidFields,
+                "Some fields need fixing.",
+            ),
+            Self::RateLimited { .. } => (
+                StatusCode::TOO_MANY_REQUESTS,
+                ErrorCode::RateLimited,
+                "Too many requests. Try again later.",
+            ),
+            Self::Unavailable(_) => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                ErrorCode::Unavailable,
+                "This isn't available right now. Try again shortly.",
+            ),
             Self::TimedOut => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 ErrorCode::TimedOut,
@@ -105,7 +169,24 @@ impl IntoResponse for ApiError {
             tracing::error!(error = ?self, "request failed");
         }
 
-        let error = ErrorDetail { code, message };
-        (status, Json(ErrorBody { error })).into_response()
+        let retry_after = match &self {
+            Self::RateLimited { retry_after } => Some(retry_after.as_secs() + 1), // round up
+            _ => None,
+        };
+        let fields = match self {
+            Self::InvalidFields(fields) => Some(fields),
+            _ => None,
+        };
+        let error = ErrorDetail {
+            code,
+            message,
+            fields,
+        };
+        let mut response = (status, Json(ErrorBody { error })).into_response();
+        if let Some(seconds) = retry_after {
+            let seconds = HeaderValue::from(seconds);
+            response.headers_mut().insert(header::RETRY_AFTER, seconds);
+        }
+        response
     }
 }

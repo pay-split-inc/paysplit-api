@@ -5,10 +5,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use anyhow::Context;
 use api::{AppState, config::Config, telemetry};
 use infrastructure::{
-    lockout::Lockout,
-    otp::RedisOtpStore,
     postgres::{self, AppPool, SystemPool},
-    rate_limit::RateLimiter,
     redis,
 };
 use tokio::{net::TcpListener, signal};
@@ -36,8 +33,7 @@ async fn main() -> anyhow::Result<()> {
     system.check().await.context("DATABASE_SYSTEM_URL")?;
 
     let redis = redis::connect(&config.redis_url, &config.redis()).context("invalid REDIS_URL")?;
-    let lockout = Lockout::new(redis.clone(), config.lockout()).context("invalid LOCKOUT_*")?;
-    let otps = RedisOtpStore::new(redis.clone(), config.otp()).context("invalid OTP_*")?;
+    let state = AppState::new(&config, db, system, redis)?;
 
     let addr = SocketAddr::from((Ipv4Addr::UNSPECIFIED, config.port));
 
@@ -46,13 +42,6 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("can't listen on {addr}"))?;
     tracing::info!(%addr, "listening");
 
-    let state = AppState {
-        db,
-        system,
-        limiter: RateLimiter::new(redis),
-        lockout,
-        otps,
-    };
     let app = api::app(state, config.http());
     // Handlers can see the address each connection comes from.
     let app = app.into_make_service_with_connect_info::<SocketAddr>();

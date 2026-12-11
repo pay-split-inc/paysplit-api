@@ -5,18 +5,19 @@
 
 use std::time::Duration;
 
+use domain::identity::PasswordPolicy;
 use figment::{
     Figment,
     providers::{Env, Serialized},
 };
 use infrastructure::{
-    jobs::JobSettings, lockout::LockoutPolicy, otp::OtpSettings, postgres::PoolSettings,
-    redis::RedisSettings,
+    identity::HashSettings, jobs::JobSettings, lockout::LockoutPolicy, otp::OtpSettings,
+    postgres::PoolSettings, redis::RedisSettings,
 };
 use secrecy::SecretString;
 use serde::Deserialize;
 
-use crate::middleware::HttpSettings;
+use crate::{limits::Limit, middleware::HttpSettings, routes::auth::sign_up::SignUpSettings};
 
 /// `SecretString` keeps passwords out of logs.
 #[derive(Debug, Deserialize)]
@@ -66,6 +67,17 @@ pub struct Config {
     pub otp_max_tries: u32,
     #[serde(with = "humantime_serde")]
     pub otp_resend_after: Duration,
+
+    pub password_min_characters: usize,
+    pub password_hash_memory_kib: u32,
+    pub password_hash_iterations: u32,
+    pub password_hash_parallelism: u32,
+    pub password_hash_max_at_once: usize,
+
+    pub sign_up_max_per_email: u32,
+    pub sign_up_max_per_ip: u32,
+    #[serde(with = "humantime_serde")]
+    pub sign_up_window: Duration,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -101,6 +113,14 @@ impl Config {
             .merge(Serialized::default("otp_lifetime", "10m"))
             .merge(Serialized::default("otp_max_tries", 5))
             .merge(Serialized::default("otp_resend_after", "60s"))
+            .merge(Serialized::default("password_min_characters", 12))
+            .merge(Serialized::default("password_hash_memory_kib", 19_456))
+            .merge(Serialized::default("password_hash_iterations", 2))
+            .merge(Serialized::default("password_hash_parallelism", 1))
+            .merge(Serialized::default("password_hash_max_at_once", 4))
+            .merge(Serialized::default("sign_up_max_per_email", 5))
+            .merge(Serialized::default("sign_up_max_per_ip", 30))
+            .merge(Serialized::default("sign_up_window", "1h"))
     }
 
     pub fn load() -> Result<Self, Box<figment::Error>> {
@@ -163,6 +183,31 @@ impl Config {
             lifetime: self.otp_lifetime,
             max_tries: self.otp_max_tries,
             resend_after: self.otp_resend_after,
+        }
+    }
+
+    #[must_use]
+    pub fn hash(&self) -> HashSettings {
+        HashSettings {
+            memory_kib: self.password_hash_memory_kib,
+            iterations: self.password_hash_iterations,
+            parallelism: self.password_hash_parallelism,
+            max_at_once: self.password_hash_max_at_once,
+        }
+    }
+
+    #[must_use]
+    pub fn sign_up(&self) -> SignUpSettings {
+        let limit = |max| Limit {
+            max,
+            window: self.sign_up_window,
+        };
+        SignUpSettings {
+            password: PasswordPolicy {
+                min_characters: self.password_min_characters,
+            },
+            per_email: limit(self.sign_up_max_per_email),
+            per_ip: limit(self.sign_up_max_per_ip),
         }
     }
 }

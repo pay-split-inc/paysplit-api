@@ -11,6 +11,8 @@ servers:
 tags:
   - name: system
     description: Is the service up?
+  - name: auth
+    description: Accounts and signing in.
 paths:
   /healthz:
     get:
@@ -39,7 +41,89 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /v1/auth/sign-up:
+    post:
+      operationId: signUp
+      tags: [auth]
+      summary: Create an account
+      description: |
+        Saves the account and emails a 6-digit code to its address. The account can't be
+        used until the code is confirmed.
+
+        The answer is the same whether or not the address already has an account. If it
+        has an active one, nothing changes and its owner is told by email. Signing up again
+        before confirming replaces the earlier details, password included.
+
+        Limited per email address and per internet address.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SignUp" }
+            example:
+              first_name: Ada
+              last_name: Obi
+              email: ada@example.com
+              password: plum-tiger-90
+      responses:
+        "202":
+          description: Accepted. If the address can be used, a code is on its way.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties:
+                  status: { type: string, const: check_email }
+        "400": { $ref: "#/components/responses/InvalidBody" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/InvalidFields" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 components:
+  responses:
+    InvalidBody:
+      description: "The body isn't valid JSON, or has missing, extra or wrongly typed fields. Code: `invalid_body`."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    PayloadTooLarge:
+      description: "The request body is too large. Code: `payload_too_large`."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    UnsupportedMediaType:
+      description: "The body isn't labelled `application/json`. Code: `unsupported_media_type`."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    InvalidFields:
+      description: "Some fields need fixing; `error.fields` lists them. The password is only checked once the email is valid. Code: `invalid_fields`."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    RateLimited:
+      description: "Too many requests. Code: `rate_limited`."
+      headers:
+        Retry-After:
+          description: Seconds to wait before trying again.
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Internal:
+      description: "Something unexpected went wrong. Code: `internal`."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unavailable:
+      description: "Something we depend on is down, or it took too long. Codes: `unavailable`, `timed_out`."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
   schemas:
     Health:
       type: object
@@ -47,6 +131,33 @@ components:
       required: [status]
       properties:
         status: { type: string, const: ok }
+    SignUp:
+      type: object
+      additionalProperties: false
+      required: [first_name, last_name, email, password]
+      properties:
+        first_name: { type: string, minLength: 1, maxLength: 100 }
+        last_name: { type: string, minLength: 1, maxLength: 100 }
+        email: { type: string, format: email, maxLength: 254 }
+        password:
+          type: string
+          format: password
+          writeOnly: true
+          maxLength: 128
+          description: |
+            At least 12 characters, unless the server is set differently. Must not contain
+            the email's name or a common password.
+    FieldError:
+      type: object
+      additionalProperties: false
+      required: [field, code, message]
+      properties:
+        field: { type: string, description: Its name in the request. }
+        code:
+          type: string
+          description: Stable. Clients switch on this.
+          enum: [required, invalid, too_short, too_long, too_easy]
+        message: { type: string, description: For people. The wording may change. }
     Error:
       type: object
       additionalProperties: false
@@ -67,6 +178,16 @@ components:
                 - internal
                 - db_unavailable
                 - timed_out
+                - invalid_body
+                - unsupported_media_type
+                - invalid_fields
+                - rate_limited
+                - unavailable
             message:
               type: string
               description: For people. The wording may change.
+            fields:
+              type: array
+              minItems: 1
+              description: What's wrong with each field. Only with the code `invalid_fields`.
+              items: { $ref: "#/components/schemas/FieldError" }

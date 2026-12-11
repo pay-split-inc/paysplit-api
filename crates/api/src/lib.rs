@@ -4,19 +4,27 @@ pub mod body;
 mod caller;
 pub mod config;
 pub mod error;
+pub mod limits;
 pub mod middleware;
 pub mod routes;
 pub mod telemetry;
 
+use anyhow::{Context, ensure};
 use axum::Router;
 use infrastructure::{
+    identity::{Argon2Hasher, PostgresAccounts},
+    jobs,
     lockout::Lockout,
     otp::RedisOtpStore,
     postgres::{AppPool, SystemPool},
     rate_limit::RateLimiter,
+    redis::ConnectionManager,
 };
 
-use crate::{error::ApiError, middleware::HttpSettings};
+use crate::{
+    config::Config, error::ApiError, middleware::HttpSettings,
+    routes::auth::sign_up::SignUpSettings,
+};
 
 /// Everything handlers need. Cloned per request, so fields must be cheap to clone.
 #[derive(Debug, Clone)]
@@ -26,6 +34,35 @@ pub struct AppState {
     pub limiter: RateLimiter,
     pub lockout: Lockout,
     pub otps: RedisOtpStore,
+    pub accounts: PostgresAccounts,
+    pub hasher: Argon2Hasher,
+    pub sign_up: SignUpSettings,
+}
+
+impl AppState {
+    pub fn new(
+        config: &Config,
+        db: AppPool,
+        system: SystemPool,
+        redis: ConnectionManager,
+    ) -> anyhow::Result<Self> {
+        ensure!(
+            config.password_min_characters >= 8,
+            "PASSWORD_MIN_CHARACTERS must be at least 8"
+        );
+        let jobs = jobs::insert_only(&system).context("job client")?;
+
+        Ok(Self {
+            lockout: Lockout::new(redis.clone(), config.lockout()).context("invalid LOCKOUT_*")?,
+            otps: RedisOtpStore::new(redis.clone(), config.otp()).context("invalid OTP_*")?,
+            hasher: Argon2Hasher::new(&config.hash()).context("invalid PASSWORD_HASH_*")?,
+            accounts: PostgresAccounts::new(system.clone(), jobs),
+            sign_up: config.sign_up(),
+            limiter: RateLimiter::new(redis),
+            db,
+            system,
+        })
+    }
 }
 
 /// Build the whole HTTP app.

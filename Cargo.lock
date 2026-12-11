@@ -61,6 +61,7 @@ dependencies = [
  "anyhow",
  "application",
  "axum",
+ "domain",
  "dotenvy",
  "figment",
  "humantime-serde",

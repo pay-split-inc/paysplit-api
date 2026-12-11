@@ -11,12 +11,15 @@ use domain::{
         Narration,
     },
     identity::UserId,
+    splitting::Destination,
 };
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::one_at_a_time;
-use crate::postgres::AppPool;
+use crate::{
+    postgres::{AppPool, one_at_a_time},
+    splitting::has_rule,
+};
 
 #[derive(Debug, Clone)]
 pub struct PostgresBeneficiaries {
@@ -145,6 +148,7 @@ impl Beneficiaries for PostgresBeneficiaries {
         beneficiary: BeneficiaryId,
     ) -> Result<(), BeneficiaryError> {
         let mut tx = self.app.begin(user).await.map_err(Unavailable::new)?;
+        one_at_a_time(&mut tx, user).await?;
         let removed = sqlx::query(
             "UPDATE beneficiaries SET removed_at = now()
              WHERE id = $1 AND user_id = $2 AND removed_at IS NULL",
@@ -154,11 +158,13 @@ impl Beneficiaries for PostgresBeneficiaries {
         .execute(&mut *tx)
         .await
         .map_err(Unavailable::new)?;
-        tx.commit().await.map_err(Unavailable::new)?;
-
         if removed.rows_affected() == 0 {
             return Err(BeneficiaryError::NotFound);
         }
+        if has_rule(&mut tx, Destination::Beneficiary(beneficiary)).await? {
+            return Err(BeneficiaryError::HasRule);
+        }
+        tx.commit().await.map_err(Unavailable::new)?;
         Ok(())
     }
 }

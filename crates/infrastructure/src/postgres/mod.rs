@@ -4,9 +4,11 @@ mod logins;
 
 use std::time::Duration;
 
+use application::Unavailable;
+use domain::identity::UserId;
 use riverqueue::migrate::PostgresMigrator;
 use secrecy::{ExposeSecret, SecretString};
-use sqlx::{Executor, postgres::PgPoolOptions};
+use sqlx::{Executor, PgConnection, postgres::PgPoolOptions};
 // Re-exported so `api` can name the pool without depending on sqlx.
 pub use sqlx::PgPool;
 
@@ -39,6 +41,17 @@ pub fn connect(url: &SecretString, settings: &PoolSettings) -> Result<PgPool, sq
         .max_connections(settings.max_connections)
         .acquire_timeout(settings.acquire_timeout)
         .connect_lazy(url.expose_secret())
+}
+
+/// Make this user's other requests that call this wait until our transaction ends, so
+/// that two can't both act on what they saw before the other changed it.
+pub(crate) async fn one_at_a_time(db: &mut PgConnection, user: UserId) -> Result<(), Unavailable> {
+    sqlx::query("SELECT FROM users WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(user.0)
+        .execute(db)
+        .await
+        .map(|_| ())
+        .map_err(Unavailable::new)
 }
 
 /// Apply pending migrations: ours (built into the binary), then River's. `pool` must be

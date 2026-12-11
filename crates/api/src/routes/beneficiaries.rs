@@ -199,6 +199,7 @@ impl From<BeneficiaryError> for ApiError {
                 FieldCode::Taken,
                 "You already have a beneficiary with that account.",
             )]),
+            BeneficiaryError::HasRule => Self::HasRule,
             BeneficiaryError::TooMany => Self::LimitReached,
             BeneficiaryError::Unavailable(err) => err.into(),
         }

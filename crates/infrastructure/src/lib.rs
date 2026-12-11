@@ -12,6 +12,7 @@ pub mod postgres;
 pub mod rate_limit;
 pub mod redis;
 pub mod refresh;
+pub mod splitting;
 
 /// Use one TLS library for every connection. Our dependencies bring in two, and some
 /// panic when nobody has chosen. Call it once, before connecting to anything.

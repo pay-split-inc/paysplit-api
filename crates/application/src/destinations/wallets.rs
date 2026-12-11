@@ -60,6 +60,8 @@ pub enum WalletError {
     TooMany,
     #[error("the wallet has money in it")]
     NotEmpty,
+    #[error("a split rule sends money to the wallet")]
+    HasRule,
     #[error(transparent)]
     Unavailable(#[from] Unavailable),
 }

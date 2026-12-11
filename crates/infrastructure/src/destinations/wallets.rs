@@ -9,15 +9,16 @@ use domain::{
     identity::UserId,
     ledger::{AccountId, AccountKind, TransactionId},
     shared::{amount::Amount, money::Money},
+    splitting::Destination,
 };
 use sqlx::PgConnection;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::one_at_a_time;
 use crate::{
     ledger::{self, CloseError},
-    postgres::{AppPool, SystemPool},
+    postgres::{AppPool, SystemPool, one_at_a_time},
+    splitting::has_rule,
 };
 
 /// How many movements come with a wallet.
@@ -176,6 +177,7 @@ impl Wallets for PostgresWallets {
         let mut tx = riverqueue::database::begin_postgres(self.system.pool())
             .await
             .map_err(Unavailable::new)?;
+        one_at_a_time(&mut tx, user).await?;
         let account: Option<Uuid> = sqlx::query_scalar(
             "UPDATE wallets SET removed_at = now()
              WHERE id = $1 AND user_id = $2 AND removed_at IS NULL RETURNING account_id",
@@ -186,6 +188,9 @@ impl Wallets for PostgresWallets {
         .await
         .map_err(Unavailable::new)?;
         let account = AccountId(account.ok_or(WalletError::NotFound)?);
+        if has_rule(&mut tx, Destination::Wallet(wallet)).await? {
+            return Err(WalletError::HasRule);
+        }
 
         ledger::close_account(&mut tx, user, account)
             .await

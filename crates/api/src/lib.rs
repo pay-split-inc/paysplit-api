@@ -27,6 +27,7 @@ use infrastructure::{
     rate_limit::RateLimiter,
     redis::ConnectionManager,
     refresh::RedisRefreshTokens,
+    splitting::PostgresRules,
 };
 
 use crate::{
@@ -57,6 +58,7 @@ pub struct AppState {
     pub profiles: PostgresProfiles,
     pub wallets: PostgresWallets,
     pub beneficiaries: PostgresBeneficiaries,
+    pub rules: PostgresRules,
     pub flutterwave: Flutterwave,
     pub bank_lookups: Limit,
     pub cookie: CookieSettings,
@@ -100,6 +102,7 @@ impl AppState {
             profiles: PostgresProfiles(db.clone()),
             wallets: PostgresWallets::new(db.clone(), system.clone(), config.max_wallets),
             beneficiaries: PostgresBeneficiaries::new(db.clone(), config.max_beneficiaries),
+            rules: PostgresRules(db.clone()),
             flutterwave: Flutterwave::new(&config.flutterwave())
                 .context("invalid FLW_SECRET_KEY")?,
             bank_lookups: config.bank_lookups(),

@@ -31,6 +31,8 @@ pub enum BeneficiaryError {
     AccountTaken,
     #[error("the user has as many beneficiaries as they may")]
     TooMany,
+    #[error("a split rule sends money to the beneficiary")]
+    HasRule,
     #[error(transparent)]
     Unavailable(#[from] Unavailable),
 }

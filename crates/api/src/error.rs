@@ -34,6 +34,10 @@ pub enum ApiError {
     RateLimited { retry_after: Duration },
     #[error("the wallet has money in it")]
     WalletNotEmpty,
+    #[error("a split rule sends money there")]
+    HasRule,
+    #[error("the split rule isn't active")]
+    RuleNotActive,
     #[error("the user has as many as they may")]
     LimitReached,
     #[error("a password or code is wrong")]
@@ -103,6 +107,8 @@ enum ErrorCode {
     InvalidFields,
     RateLimited,
     WalletNotEmpty,
+    HasRule,
+    RuleNotActive,
     LimitReached,
     IncorrectDetails,
     Locked,
@@ -170,6 +176,16 @@ impl ApiError {
                 StatusCode::CONFLICT,
                 ErrorCode::WalletNotEmpty,
                 "Move the money out of this wallet first.",
+            ),
+            Self::HasRule => (
+                StatusCode::CONFLICT,
+                ErrorCode::HasRule,
+                "A split rule sends money here. Remove the rule first.",
+            ),
+            Self::RuleNotActive => (
+                StatusCode::CONFLICT,
+                ErrorCode::RuleNotActive,
+                "Only an active rule can be paused.",
             ),
             Self::LimitReached => (
                 StatusCode::CONFLICT,

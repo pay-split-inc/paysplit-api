@@ -201,6 +201,7 @@ impl From<WalletError> for ApiError {
                 "You already have a wallet with that name.",
             )]),
             WalletError::TooMany => Self::LimitReached,
+            WalletError::HasRule => Self::HasRule,
             WalletError::NotEmpty => Self::WalletNotEmpty,
             WalletError::Unavailable(err) => err.into(),
         }

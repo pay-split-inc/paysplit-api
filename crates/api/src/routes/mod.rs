@@ -5,6 +5,7 @@ mod banks;
 mod beneficiaries;
 mod health;
 mod me;
+mod split_rules;
 mod wallets;
 
 use axum::routing::{MethodRouter, delete, get, post, put};
@@ -127,6 +128,41 @@ pub fn all() -> Vec<Route> {
             method: "delete",
             path: "/v1/beneficiaries/{id}",
             handler: delete(beneficiaries::remove),
+        },
+        Route {
+            method: "post",
+            path: "/v1/split-rules",
+            handler: post(split_rules::create),
+        },
+        Route {
+            method: "get",
+            path: "/v1/split-rules",
+            handler: get(split_rules::list),
+        },
+        Route {
+            method: "get",
+            path: "/v1/split-rules/{id}",
+            handler: get(split_rules::find),
+        },
+        Route {
+            method: "put",
+            path: "/v1/split-rules/{id}",
+            handler: put(split_rules::update),
+        },
+        Route {
+            method: "delete",
+            path: "/v1/split-rules/{id}",
+            handler: delete(split_rules::remove),
+        },
+        Route {
+            method: "post",
+            path: "/v1/split-rules/{id}/activate",
+            handler: post(split_rules::activate),
+        },
+        Route {
+            method: "post",
+            path: "/v1/split-rules/{id}/pause",
+            handler: post(split_rules::pause),
         },
     ]
 }

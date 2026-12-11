@@ -20,6 +20,11 @@ tags:
       Pots a user saves into. Every amount is in whole kobo: 100 kobo is one naira.
   - name: beneficiaries
     description: Bank accounts a user sends money to.
+  - name: split rules
+    description: |
+      How a salary is shared out. Each rule sends part of it to one wallet or beneficiary.
+      Only active rules run, in order of priority: 1 first, 10 last, and the older of two
+      with the same priority. Percentages are of the whole salary, not of what's left.
 paths:
   /healthz:
     get:
@@ -386,7 +391,7 @@ paths:
       tags: [wallets]
       summary: Remove a wallet
       description: |
-        Refused while there's money in it. Its history is kept, and its name can be used
+        Refused while there's money in it, or a split rule sends money to it. Its history is kept, and its name can be used
         again.
       security: [{ accessToken: [] }]
       responses:
@@ -395,7 +400,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
-          description: "There's money in the wallet. Code: `wallet_not_empty`."
+          description: "There's money in the wallet, or a split rule sends money to it. Codes: `wallet_not_empty`, `has_rule`."
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -570,13 +575,199 @@ paths:
       tags: [beneficiaries]
       summary: Remove a beneficiary
       description: |
-        Their history is kept, and their account can be added again.
+        Refused while a split rule sends money to them. Their history is kept, and their account can be added again.
       security: [{ accessToken: [] }]
       responses:
         "204":
           description: Removed.
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "A split rule sends money to them. Code: `has_rule`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/split-rules:
+    post:
+      operationId: createSplitRule
+      tags: [split rules]
+      summary: Create a split rule
+      description: |
+        It starts as a draft, which moves no money until it's activated. A wallet or beneficiary
+        has one rule at most: a second is refused with the field code `taken`.
+      security: [{ accessToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewSplitRule" }
+            example:
+              name: Rent
+              destination:
+                type: wallet
+                id: 7d1f4f9e-4f7c-4c1e-9d53-0d0a4a1f3f5b
+              allocation:
+                method: percentage
+                basis_points: 1250
+              priority: 1
+      responses:
+        "201":
+          description: The new rule.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SplitRule" }
+        "400": { $ref: "#/components/responses/InvalidBody" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/InvalidFields" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    get:
+      operationId: listSplitRules
+      tags: [split rules]
+      summary: Your split rules
+      description: |
+        All of them, in the order they run. Removed ones aren't included.
+      security: [{ accessToken: [] }]
+      responses:
+        "200":
+          description: Your rules.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SplitRules" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/split-rules/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The rule's id.
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getSplitRule
+      tags: [split rules]
+      summary: One split rule
+      description: |
+        One of your rules.
+      security: [{ accessToken: [] }]
+      responses:
+        "200":
+          description: The rule.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SplitRule" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    put:
+      operationId: updateSplitRule
+      tags: [split rules]
+      summary: Change a split rule
+      description: |
+        Replaces its name, allocation and priority. An active rule stays active. The destination
+        can't change: make another rule instead.
+      security: [{ accessToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SplitRuleDetails" }
+            example:
+              name: Rent
+              allocation:
+                method: fixed
+                amount_kobo: 5000000
+              priority: 2
+      responses:
+        "200":
+          description: The rule, changed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SplitRule" }
+        "400": { $ref: "#/components/responses/InvalidBody" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/InvalidFields" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      operationId: removeSplitRule
+      tags: [split rules]
+      summary: Remove a split rule
+      description: |
+        Its history is kept.
+      security: [{ accessToken: [] }]
+      responses:
+        "204":
+          description: Removed.
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/split-rules/{id}/activate:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The rule's id.
+        schema: { type: string, format: uuid }
+    post:
+      operationId: activateSplitRule
+      tags: [split rules]
+      summary: Turn a split rule on
+      description: |
+        For the first time, or after pausing it. Doing it again changes nothing.
+      security: [{ accessToken: [] }]
+      responses:
+        "200":
+          description: The rule, now active.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SplitRule" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/split-rules/{id}/pause:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The rule's id.
+        schema: { type: string, format: uuid }
+    post:
+      operationId: pauseSplitRule
+      tags: [split rules]
+      summary: Turn a split rule off
+      description: |
+        Doing it again changes nothing.
+      security: [{ accessToken: [] }]
+      responses:
+        "200":
+          description: The rule, now paused.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SplitRule" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "It's a draft, so it was never on. Code: `rule_not_active`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
@@ -879,6 +1070,72 @@ components:
         beneficiaries:
           type: array
           items: { $ref: "#/components/schemas/Beneficiary" }
+    Allocation:
+      description: How much to send.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [method, amount_kobo]
+          properties:
+            method: { type: string, const: fixed }
+            amount_kobo: { type: integer, minimum: 1, maximum: 10000000000000 }
+        - type: object
+          additionalProperties: false
+          required: [method, basis_points]
+          properties:
+            method: { type: string, const: percentage }
+            basis_points: { type: integer, minimum: 1, maximum: 10000, description: 100 is 1%. }
+    NewSplitRule:
+      type: object
+      additionalProperties: false
+      required: [name, destination, allocation, priority]
+      properties:
+        destination:
+          type: object
+          additionalProperties: false
+          required: [type, id]
+          properties:
+            type: { type: string, enum: [wallet, beneficiary] }
+            id: { type: string, format: uuid }
+        name: { type: string, minLength: 1, maxLength: 100 }
+        allocation: { $ref: "#/components/schemas/Allocation" }
+        priority: { type: integer, minimum: 1, maximum: 10, description: 1 runs first. }
+    SplitRuleDetails:
+      type: object
+      additionalProperties: false
+      required: [name, allocation, priority]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        allocation: { $ref: "#/components/schemas/Allocation" }
+        priority: { type: integer, minimum: 1, maximum: 10, description: 1 runs first. }
+    SplitRule:
+      type: object
+      additionalProperties: false
+      required: [id, name, destination, allocation, priority, status, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        destination:
+          type: object
+          additionalProperties: false
+          required: [type, id, name, category]
+          properties:
+            type: { type: string, enum: [wallet, beneficiary] }
+            id: { type: string, format: uuid }
+            name: { type: string }
+            category: { type: string, description: One of the wallet or beneficiary categories. }
+        name: { type: string, minLength: 1, maxLength: 100 }
+        allocation: { $ref: "#/components/schemas/Allocation" }
+        priority: { type: integer, minimum: 1, maximum: 10, description: 1 runs first. }
+        status: { type: string, enum: [draft, active, paused] }
+        created_at: { type: string, format: date-time }
+    SplitRules:
+      type: object
+      additionalProperties: false
+      required: [split_rules]
+      properties:
+        split_rules:
+          type: array
+          items: { $ref: "#/components/schemas/SplitRule" }
     FieldError:
       type: object
       additionalProperties: false
@@ -916,6 +1173,8 @@ components:
                 - rate_limited
                 - incorrect_details
                 - wallet_not_empty
+                - has_rule
+                - rule_not_active
                 - limit_reached
                 - locked
                 - unauthenticated

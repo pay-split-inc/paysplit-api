@@ -40,6 +40,7 @@ sqlx = { version = "0.9", default-features = false, features = [
     "migrate",
     "postgres",
     "runtime-tokio",
+    "time",
     "tls-rustls",
     "uuid",
 ] }
@@ -67,7 +68,7 @@ tokio = { version = "1.54", features = [
     "sync",
     "time",
 ] }
-time = { version = "0.3", default-features = false } # what cookies measure their age in
+time = { version = "0.3", default-features = false, features = ["serde-well-known", "std"] }
 tower-http = { version = "0.7", features = ["catch-panic", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }

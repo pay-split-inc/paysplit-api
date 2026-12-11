@@ -13,4 +13,5 @@ workspace = true
 domain = { workspace = true }
 secrecy = { workspace = true }
 thiserror = { workspace = true }
+time = { workspace = true }
 uuid = { workspace = true }

@@ -12,6 +12,7 @@ use figment::{
 };
 use infrastructure::{
     email::BrevoSettings,
+    flutterwave::FlutterwaveSettings,
     identity::{AccessTokenSettings, HashSettings, SessionSettings},
     jobs::JobSettings,
     lockout::LockoutPolicy,
@@ -43,6 +44,7 @@ pub struct Config {
     pub token_secret: SecretString,
     pub brevo_api_key: SecretString,
     pub email_from: String,
+    pub flw_secret_key: SecretString,
     pub port: u16,
     pub log_format: LogFormat,
 
@@ -105,6 +107,18 @@ pub struct Config {
     pub refresh_retry_within: Duration,
     pub cookie_secure: bool,
 
+    pub max_wallets: u32,
+    pub max_beneficiaries: u32,
+    pub bank_lookup_max: u32,
+    #[serde(with = "humantime_serde")]
+    pub bank_lookup_window: Duration,
+    #[serde(with = "humantime_serde")]
+    pub banks_lifetime: Duration,
+
+    pub flw_url: String,
+    #[serde(with = "humantime_serde")]
+    pub flw_timeout: Duration,
+
     pub brevo_url: String,
     pub email_from_name: String,
     #[serde(with = "humantime_serde")]
@@ -159,6 +173,16 @@ impl Config {
             .merge(Serialized::default("session_longest", "30d"))
             .merge(Serialized::default("refresh_retry_within", "20s"))
             .merge(Serialized::default("cookie_secure", true))
+            .merge(Serialized::default("max_wallets", 50))
+            .merge(Serialized::default("max_beneficiaries", 50))
+            .merge(Serialized::default("bank_lookup_max", 30))
+            .merge(Serialized::default("bank_lookup_window", "1h"))
+            .merge(Serialized::default("banks_lifetime", "24h"))
+            .merge(Serialized::default(
+                "flw_url",
+                "https://api.flutterwave.com",
+            ))
+            .merge(Serialized::default("flw_timeout", "6s"))
             .merge(Serialized::default("brevo_url", "https://api.brevo.com"))
             .merge(Serialized::default("email_from_name", "PaySplit"))
             .merge(Serialized::default("email_timeout", "10s"))
@@ -287,6 +311,24 @@ impl Config {
     }
 
     #[must_use]
+    pub fn flutterwave(&self) -> FlutterwaveSettings {
+        FlutterwaveSettings {
+            url: self.flw_url.clone(),
+            secret_key: self.flw_secret_key.clone(),
+            timeout: self.flw_timeout,
+            banks_lifetime: self.banks_lifetime,
+        }
+    }
+
+    #[must_use]
+    pub fn bank_lookups(&self) -> Limit {
+        Limit {
+            max: self.bank_lookup_max,
+            window: self.bank_lookup_window,
+        }
+    }
+
+    #[must_use]
     pub fn hash(&self) -> HashSettings {
         HashSettings {
             memory_kib: self.password_hash_memory_kib,
@@ -337,6 +379,7 @@ mod tests {
             .merge(("token_secret", "secret"))
             .merge(("brevo_api_key", "key"))
             .merge(("email_from", "hello@paysplit.test"))
+            .merge(("flw_secret_key", "key"))
     }
 
     #[test]

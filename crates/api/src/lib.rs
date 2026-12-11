@@ -15,9 +15,10 @@ pub mod telemetry;
 use std::time::Duration;
 
 use anyhow::{Context, ensure};
-use axum::Router;
+use axum::{Router, extract::DefaultBodyLimit};
 use infrastructure::{
     destinations::{PostgresBeneficiaries, PostgresWallets},
+    dojah::Dojah,
     flutterwave::Flutterwave,
     identity::{AccessTokens, Argon2Hasher, PostgresAccounts, PostgresProfiles, PostgresSessions},
     jobs,
@@ -28,6 +29,7 @@ use infrastructure::{
     redis::ConnectionManager,
     refresh::RedisRefreshTokens,
     splitting::PostgresRules,
+    verification::{IdCipher, PostgresVerifications},
 };
 
 use crate::{
@@ -59,6 +61,9 @@ pub struct AppState {
     pub wallets: PostgresWallets,
     pub beneficiaries: PostgresBeneficiaries,
     pub rules: PostgresRules,
+    pub verifications: PostgresVerifications,
+    pub dojah: Dojah,
+    pub kyc: KycSettings,
     pub flutterwave: Flutterwave,
     pub bank_lookups: Limit,
     pub cookie: CookieSettings,
@@ -103,6 +108,13 @@ impl AppState {
             wallets: PostgresWallets::new(db.clone(), system.clone(), config.max_wallets),
             beneficiaries: PostgresBeneficiaries::new(db.clone(), config.max_beneficiaries),
             rules: PostgresRules(db.clone()),
+            verifications: PostgresVerifications::new(
+                db.clone(),
+                system.clone(),
+                IdCipher::new(&config.id_encryption_key).context("invalid ID_ENCRYPTION_KEY")?,
+            ),
+            dojah: Dojah::new(&config.dojah()).context("invalid DOJAH_*")?,
+            kyc: config.kyc(),
             flutterwave: Flutterwave::new(&config.flutterwave())
                 .context("invalid FLW_SECRET_KEY")?,
             bank_lookups: config.bank_lookups(),
@@ -114,11 +126,23 @@ impl AppState {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct KycSettings {
+    /// Selfies a user may send before they're rejected.
+    pub max_selfie_tries: u32,
+    /// Checks of either kind, per person.
+    pub checks: Limit,
+}
+
 /// Build the whole HTTP app.
 pub fn app(state: AppState, settings: HttpSettings) -> Router {
     let mut router = Router::new();
     for route in routes::all() {
-        router = router.route(route.path, route.handler);
+        let mut handler = route.handler;
+        if route.path == routes::verification::SELFIE_PATH {
+            handler = handler.layer(DefaultBodyLimit::max(settings.max_selfie_bytes));
+        }
+        router = router.route(route.path, handler);
     }
 
     let router = router

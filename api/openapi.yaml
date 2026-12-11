@@ -25,6 +25,10 @@ tags:
       How a salary is shared out. Each rule sends part of it to one wallet or beneficiary.
       Only active rules run, in order of priority: 1 first, 10 last, and the older of two
       with the same priority. Percentages are of the whole salary, not of what's left.
+  - name: verification
+    description: |
+      KYC, for Nigeria: a BVN or NIN, then a selfie. Money can't move until it's approved.
+      Each check is limited per person, as it costs us money.
 paths:
   /healthz:
     get:
@@ -271,6 +275,36 @@ paths:
               schema: { $ref: "#/components/schemas/Me" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/me/profile:
+    put:
+      operationId: setProfile
+      tags: [users]
+      summary: Set your country and phone
+      description: |
+        Both are needed before KYC. A Nigerian number may be written the local way, such as
+        `0803 456 7890`; it comes back in international form.
+      security: [{ accessToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Contact" }
+            example:
+              country: NG
+              phone: "0803 456 7890"
+      responses:
+        "200":
+          description: Your details, changed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "400": { $ref: "#/components/responses/InvalidBody" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/InvalidFields" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /v1/wallets:
@@ -728,7 +762,8 @@ paths:
       tags: [split rules]
       summary: Turn a split rule on
       description: |
-        For the first time, or after pausing it. Doing it again changes nothing.
+        For the first time, or after pausing it. Doing it again changes nothing. Needs approved
+        KYC.
       security: [{ accessToken: [] }]
       responses:
         "200":
@@ -737,6 +772,11 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/SplitRule" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403":
+          description: "Your identity isn't verified yet. Code: `kyc_required`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "404": { $ref: "#/components/responses/NotFound" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "500": { $ref: "#/components/responses/Internal" }
@@ -769,6 +809,98 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/verification:
+    get:
+      operationId: getVerification
+      tags: [verification]
+      summary: Your KYC
+      description: |
+        How far you've got, and what's next.
+      security: [{ accessToken: [] }]
+      responses:
+        "200":
+          description: Your KYC.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Verification" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/verification/identity:
+    post:
+      operationId: submitIdentity
+      tags: [verification]
+      summary: Check a BVN or NIN
+      description: |
+        Asks the provider about the number, and keeps it, encrypted, for the selfie step.
+        Sending another replaces it, until the check is finished; it doesn't reset the selfie tries.
+      security: [{ accessToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IdentityNumber" }
+            example:
+              id_type: bvn
+              number: "22222222222"
+      responses:
+        "200":
+          description: The number is known. A selfie is next.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Verification" }
+        "400": { $ref: "#/components/responses/InvalidBody" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "409":
+          description: "Not yet, or not any more. Codes: `profile_incomplete` (set the country to NG and a phone first), `verification_finished`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/InvalidFields" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/verification/selfie:
+    post:
+      operationId: submitSelfie
+      tags: [verification]
+      summary: Check it's really you
+      description: |
+        Checks the photo is of a live person, and the one on record for the number. Both must
+        pass to be approved. Otherwise the status is `action_required`, with the reason in
+        `problem`, until the tries run out and it's `rejected`. The photo isn't kept.
+
+        Bodies up to 3 MB are allowed here, unless the server is set differently.
+      security: [{ accessToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Selfie" }
+            example:
+              image: "/9j/4AAQSkZJRgABAQ..."
+      responses:
+        "200":
+          description: "The result: `approved`, `action_required` or `rejected`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Verification" }
+        "400": { $ref: "#/components/responses/InvalidBody" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "409":
+          description: "Not yet, or not any more. Codes: `identity_first`, `verification_finished`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/InvalidFields" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
 components:
@@ -1136,6 +1268,39 @@ components:
         split_rules:
           type: array
           items: { $ref: "#/components/schemas/SplitRule" }
+    Contact:
+      type: object
+      additionalProperties: false
+      required: [country, phone]
+      properties:
+        country: { type: string, pattern: "^[A-Za-z]{2}$", description: "Two letters, such as NG." }
+        phone: { type: string, maxLength: 30 }
+    IdentityNumber:
+      type: object
+      additionalProperties: false
+      required: [id_type, number]
+      properties:
+        id_type: { type: string, enum: [bvn, nin] }
+        number: { type: string, description: 11 digits. Spaces are ignored. }
+    Selfie:
+      type: object
+      additionalProperties: false
+      required: [image]
+      properties:
+        image: { type: string, description: "A JPEG or PNG, as base64. A `data:` prefix is allowed." }
+    Verification:
+      type: object
+      additionalProperties: false
+      required: [status, id_type, masked_id, problem, selfie_tries_left]
+      properties:
+        status: { type: string, enum: [not_started, in_progress, action_required, approved, rejected] }
+        id_type: { type: [string, "null"], enum: [bvn, nin, null] }
+        masked_id: { type: [string, "null"], description: "All but the last 4 digits hidden." }
+        problem:
+          type: [string, "null"]
+          enum: [not_live, no_match, null]
+          description: Why the last selfie wasn't accepted.
+        selfie_tries_left: { type: integer, minimum: 0 }
     FieldError:
       type: object
       additionalProperties: false
@@ -1174,6 +1339,10 @@ components:
                 - incorrect_details
                 - wallet_not_empty
                 - has_rule
+                - profile_incomplete
+                - identity_first
+                - verification_finished
+                - kyc_required
                 - rule_not_active
                 - limit_reached
                 - locked

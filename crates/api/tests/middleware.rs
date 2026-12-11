@@ -29,6 +29,7 @@ fn app() -> Router {
     let settings = HttpSettings {
         request_timeout: Duration::from_millis(50),
         max_body_bytes: 30,
+        max_selfie_bytes: 30,
         trusted_proxies: 1,
     };
     protect(router, settings)

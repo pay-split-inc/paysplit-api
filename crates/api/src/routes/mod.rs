@@ -6,6 +6,7 @@ mod beneficiaries;
 mod health;
 mod me;
 mod split_rules;
+pub mod verification;
 mod wallets;
 
 use axum::routing::{MethodRouter, delete, get, post, put};
@@ -68,6 +69,26 @@ pub fn all() -> Vec<Route> {
             method: "get",
             path: "/v1/me",
             handler: get(me::me),
+        },
+        Route {
+            method: "put",
+            path: "/v1/me/profile",
+            handler: put(me::set_contact),
+        },
+        Route {
+            method: "get",
+            path: "/v1/verification",
+            handler: get(verification::status),
+        },
+        Route {
+            method: "post",
+            path: "/v1/verification/identity",
+            handler: post(verification::identity),
+        },
+        Route {
+            method: "post",
+            path: "/v1/verification/selfie",
+            handler: post(verification::selfie),
         },
         Route {
             method: "post",

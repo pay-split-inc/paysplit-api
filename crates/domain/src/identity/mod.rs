@@ -1,10 +1,12 @@
 //! Users, admins and sessions.
 
+mod contact;
 mod email;
 mod name;
 mod password;
 mod status;
 
+pub use contact::{Country, InvalidCountry, InvalidPhone, Phone};
 pub use email::{Email, InvalidEmail};
 pub use name::{NameError, PersonName};
 pub use password::{NewPassword, PasswordError, PasswordPolicy};

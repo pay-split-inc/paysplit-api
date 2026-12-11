@@ -11,6 +11,7 @@ use figment::{
     providers::{Env, Serialized},
 };
 use infrastructure::{
+    dojah::DojahSettings,
     email::BrevoSettings,
     flutterwave::FlutterwaveSettings,
     identity::{AccessTokenSettings, HashSettings, SessionSettings},
@@ -45,12 +46,17 @@ pub struct Config {
     pub brevo_api_key: SecretString,
     pub email_from: String,
     pub flw_secret_key: SecretString,
+    pub dojah_app_id: String,
+    pub dojah_secret_key: SecretString,
+    /// 64 hex characters. Encrypts BVNs and NINs.
+    pub id_encryption_key: SecretString,
     pub port: u16,
     pub log_format: LogFormat,
 
     #[serde(with = "humantime_serde")]
     pub request_timeout: Duration,
     pub max_body_bytes: usize,
+    pub max_selfie_bytes: usize,
     pub trusted_proxies: usize,
 
     pub database_max_connections: u32,
@@ -115,6 +121,14 @@ pub struct Config {
     #[serde(with = "humantime_serde")]
     pub banks_lifetime: Duration,
 
+    pub dojah_url: String,
+    #[serde(with = "humantime_serde")]
+    pub dojah_timeout: Duration,
+    pub kyc_max_selfie_tries: u32,
+    pub kyc_checks_max: u32,
+    #[serde(with = "humantime_serde")]
+    pub kyc_checks_window: Duration,
+
     pub flw_url: String,
     #[serde(with = "humantime_serde")]
     pub flw_timeout: Duration,
@@ -142,6 +156,7 @@ impl Config {
             .merge(Serialized::default("log_format", "text"))
             .merge(Serialized::default("request_timeout", "15s"))
             .merge(Serialized::default("max_body_bytes", 65_536))
+            .merge(Serialized::default("max_selfie_bytes", 3_000_000))
             .merge(Serialized::default("trusted_proxies", 0))
             .merge(Serialized::default("database_max_connections", 10))
             .merge(Serialized::default("database_acquire_timeout", "3s"))
@@ -178,6 +193,11 @@ impl Config {
             .merge(Serialized::default("bank_lookup_max", 30))
             .merge(Serialized::default("bank_lookup_window", "1h"))
             .merge(Serialized::default("banks_lifetime", "24h"))
+            .merge(Serialized::default("dojah_url", "https://sandbox.dojah.io"))
+            .merge(Serialized::default("dojah_timeout", "6s"))
+            .merge(Serialized::default("kyc_max_selfie_tries", 5))
+            .merge(Serialized::default("kyc_checks_max", 10))
+            .merge(Serialized::default("kyc_checks_window", "1h"))
             .merge(Serialized::default(
                 "flw_url",
                 "https://api.flutterwave.com",
@@ -201,6 +221,7 @@ impl Config {
         HttpSettings {
             request_timeout: self.request_timeout,
             max_body_bytes: self.max_body_bytes,
+            max_selfie_bytes: self.max_selfie_bytes,
             trusted_proxies: self.trusted_proxies,
         }
     }
@@ -321,6 +342,27 @@ impl Config {
     }
 
     #[must_use]
+    pub fn dojah(&self) -> DojahSettings {
+        DojahSettings {
+            url: self.dojah_url.clone(),
+            app_id: self.dojah_app_id.clone(),
+            secret_key: self.dojah_secret_key.clone(),
+            timeout: self.dojah_timeout,
+        }
+    }
+
+    #[must_use]
+    pub fn kyc(&self) -> crate::KycSettings {
+        crate::KycSettings {
+            max_selfie_tries: self.kyc_max_selfie_tries,
+            checks: Limit {
+                max: self.kyc_checks_max,
+                window: self.kyc_checks_window,
+            },
+        }
+    }
+
+    #[must_use]
     pub fn bank_lookups(&self) -> Limit {
         Limit {
             max: self.bank_lookup_max,
@@ -380,6 +422,9 @@ mod tests {
             .merge(("brevo_api_key", "key"))
             .merge(("email_from", "hello@paysplit.test"))
             .merge(("flw_secret_key", "key"))
+            .merge(("dojah_app_id", "app"))
+            .merge(("dojah_secret_key", "key"))
+            .merge(("id_encryption_key", "11".repeat(32)))
     }
 
     #[test]

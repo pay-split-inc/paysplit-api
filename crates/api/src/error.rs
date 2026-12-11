@@ -34,6 +34,14 @@ pub enum ApiError {
     RateLimited { retry_after: Duration },
     #[error("the wallet has money in it")]
     WalletNotEmpty,
+    #[error("the profile isn't set up for Nigeria")]
+    ProfileIncomplete,
+    #[error("the identity number hasn't been checked")]
+    IdentityFirst,
+    #[error("KYC is finished")]
+    VerificationFinished,
+    #[error("KYC isn't approved")]
+    KycRequired,
     #[error("a split rule sends money there")]
     HasRule,
     #[error("the split rule isn't active")]
@@ -108,6 +116,10 @@ enum ErrorCode {
     RateLimited,
     WalletNotEmpty,
     HasRule,
+    ProfileIncomplete,
+    IdentityFirst,
+    VerificationFinished,
+    KycRequired,
     RuleNotActive,
     LimitReached,
     IncorrectDetails,
@@ -134,6 +146,7 @@ struct ErrorDetail {
 }
 
 impl ApiError {
+    #[expect(clippy::too_many_lines, reason = "one arm for each error")]
     fn get_error(&self) -> (StatusCode, ErrorCode, &'static str) {
         match &self {
             Self::NotFound => (StatusCode::NOT_FOUND, ErrorCode::NotFound, "Not found."),
@@ -176,6 +189,26 @@ impl ApiError {
                 StatusCode::CONFLICT,
                 ErrorCode::WalletNotEmpty,
                 "Move the money out of this wallet first.",
+            ),
+            Self::ProfileIncomplete => (
+                StatusCode::CONFLICT,
+                ErrorCode::ProfileIncomplete,
+                "Set your country to Nigeria and add your phone number first.",
+            ),
+            Self::IdentityFirst => (
+                StatusCode::CONFLICT,
+                ErrorCode::IdentityFirst,
+                "Verify your BVN or NIN first.",
+            ),
+            Self::VerificationFinished => (
+                StatusCode::CONFLICT,
+                ErrorCode::VerificationFinished,
+                "Your identity check is already finished.",
+            ),
+            Self::KycRequired => (
+                StatusCode::FORBIDDEN,
+                ErrorCode::KycRequired,
+                "Verify your identity before turning this on.",
             ),
             Self::HasRule => (
                 StatusCode::CONFLICT,

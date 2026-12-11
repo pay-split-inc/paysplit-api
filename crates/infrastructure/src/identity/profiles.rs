@@ -2,7 +2,7 @@ use application::{
     Unavailable,
     identity::profile::{Profile, Profiles},
 };
-use domain::identity::UserId;
+use domain::identity::{Country, Phone, UserId};
 
 use crate::postgres::AppPool;
 
@@ -32,5 +32,22 @@ impl Profiles for PostgresProfiles {
                 phone,
             }),
         )
+    }
+
+    async fn set_contact(
+        &self,
+        user: UserId,
+        country: &Country,
+        phone: &Phone,
+    ) -> Result<(), Unavailable> {
+        let mut tx = self.0.begin(user).await.map_err(Unavailable::new)?;
+        sqlx::query("UPDATE users SET country = $2, phone = $3, updated_at = now() WHERE id = $1")
+            .bind(user.0)
+            .bind(country.as_str())
+            .bind(phone.as_str())
+            .execute(&mut *tx)
+            .await
+            .map_err(Unavailable::new)?;
+        tx.commit().await.map_err(Unavailable::new)
     }
 }

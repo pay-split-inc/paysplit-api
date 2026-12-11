@@ -56,6 +56,10 @@ fn config(changes: &[(&str, Value)]) -> Config {
         .merge(("brevo_api_key", "unused"))
         .merge(("email_from", "unused"))
         .merge(("flw_secret_key", "test-key"))
+        .merge(("dojah_app_id", "test-app"))
+        .merge(("dojah_secret_key", "test-key"))
+        .merge(("dojah_url", "http://127.0.0.1:1"))
+        .merge(("id_encryption_key", "11".repeat(32)))
         .merge(("flw_url", "http://127.0.0.1:1")) // nothing listens there
         .merge(("password_hash_memory_kib", 64));
     for (name, value) in changes {

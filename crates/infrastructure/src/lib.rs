@@ -1,6 +1,7 @@
 //! Infrastructure layer: databases, queues and outside providers.
 
 pub mod destinations;
+pub mod dojah;
 pub mod email;
 pub mod flutterwave;
 pub mod identity;
@@ -13,6 +14,7 @@ pub mod rate_limit;
 pub mod redis;
 pub mod refresh;
 pub mod splitting;
+pub mod verification;
 
 /// Use one TLS library for every connection. Our dependencies bring in two, and some
 /// panic when nobody has chosen. Call it once, before connecting to anything.

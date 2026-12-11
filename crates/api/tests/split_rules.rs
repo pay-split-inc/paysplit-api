@@ -19,6 +19,18 @@ async fn start(pool: &PgPool) -> (Router, User) {
     (app, user)
 }
 
+/// As if everyone had passed KYC. Turning a rule on needs it.
+async fn approve_kyc(pool: &PgPool) {
+    sqlx::query(
+        "INSERT INTO identity_verifications
+            (user_id, status, id_type, id_number, id_last4, approved_at)
+         SELECT id, 'approved', 'bvn', '\\x00', '2222', now() FROM users",
+    )
+    .execute(pool)
+    .await
+    .expect("approved");
+}
+
 async fn id(user: &User, path: &str, body: &Value) -> String {
     let (status, body) = user.call("POST", path, "", Some(body)).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
@@ -63,6 +75,7 @@ async fn a_rule_from_start_to_finish(pool: PgPool) {
     let (status, body) = ada.call("POST", PAUSE, &rule, None).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(body["error"]["code"], "rule_not_active");
+    approve_kyc(&pool).await;
     let (status, body) = ada.call("POST", ACTIVATE, &rule, None).await;
     assert_eq!(
         (status, &body["status"]),

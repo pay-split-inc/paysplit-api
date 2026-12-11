@@ -19,6 +19,8 @@ use crate::{caller, error::ApiError};
 pub struct HttpSettings {
     pub request_timeout: Duration,
     pub max_body_bytes: usize,
+    /// For the one route that takes a photo.
+    pub max_selfie_bytes: usize,
     pub trusted_proxies: usize,
 }
 
@@ -115,7 +117,12 @@ async fn limit_body(
         .get(header::CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok()?.parse::<usize>().ok());
 
-    if length.is_some_and(|length| length > settings.max_body_bytes) {
+    let max = if request.uri().path() == crate::routes::verification::SELFIE_PATH {
+        settings.max_selfie_bytes
+    } else {
+        settings.max_body_bytes
+    };
+    if length.is_some_and(|length| length > max) {
         return ApiError::PayloadTooLarge.into_response();
     }
     next.run(request).await

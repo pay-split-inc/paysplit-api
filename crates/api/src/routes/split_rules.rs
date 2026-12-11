@@ -1,8 +1,12 @@
-use application::splitting::rules::{Rule, RuleDetails, RuleError, Rules};
+use application::{
+    splitting::rules::{Rule, RuleDetails, RuleError, Rules},
+    verification::Verifications,
+};
 use axum::{Json, extract::State, http::StatusCode};
 use domain::{
     destinations::{BeneficiaryId, WalletId},
     splitting::{Allocation, Destination, Percentage, Priority, RuleId},
+    verification::KycStatus,
 };
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -134,6 +138,12 @@ pub async fn activate(
     PathId(id): PathId,
     State(state): State<AppState>,
 ) -> Result<Json<RuleBody>, ApiError> {
+    // Money only moves for verified people. Checked here, whatever the app shows.
+    let kyc = state.verifications.find(identity.user).await?;
+    if kyc.status != KycStatus::Approved {
+        state.rules.find(identity.user, RuleId(id)).await?; // someone else's is still not found
+        return Err(ApiError::KycRequired);
+    }
     let rule = state.rules.activate(identity.user, RuleId(id)).await?;
     Ok(Json(rule.into()))
 }

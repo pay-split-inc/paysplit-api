@@ -31,10 +31,10 @@ pub struct SendAccountExists {
 
 /// What sending an email takes.
 #[derive(Debug)]
-pub struct Emailer<O, M> {
+pub struct Emailer<Otp, Mailer> {
     pub contacts: PostgresContacts,
-    pub otps: O,
-    pub mailer: M,
+    pub otps: Otp,
+    pub mailer: Mailer,
     /// How long a code works for.
     pub code_lifetime: Duration,
 }

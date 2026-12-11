@@ -31,3 +31,13 @@ jobs:
       # The same Postgres and Redis as on a developer's machine.
       - run: docker compose up -d --wait
       - run: cargo test --workspace --locked
+
+  # The image the host builds.
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: docker build .

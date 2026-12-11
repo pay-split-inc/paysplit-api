@@ -57,6 +57,7 @@ pub(super) async fn limit(
     let SignUpSettings {
         per_ip, per_email, ..
     } = state.sign_up;
+
     let (limiter, network) = (&state.limiter, network(caller.ip));
     enforce(limiter, "sign-up-ip", &network, per_ip).await?;
     enforce(limiter, "sign-up-email", email.as_str(), per_email).await
@@ -71,6 +72,7 @@ fn validate(
         PersonName::parse(&request.first_name).map_err(|err| bad_name("first_name", err));
     let last_name = PersonName::parse(&request.last_name).map_err(|err| bad_name("last_name", err));
     let email = parse_email(&request.email);
+
     // The password is compared with the email, so it has to wait for a good one.
     let password = email.as_ref().ok().map(|email| {
         policy

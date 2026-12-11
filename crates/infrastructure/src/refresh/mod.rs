@@ -93,7 +93,7 @@ impl RefreshTokens for RedisRefreshTokens {
 
         let nonce = random();
         let replacement = self.replacement(session, token, &nonce);
-        let (result, nonce): (String, String) = self
+        let (result, nonce) = self
             .rotate
             .key(key(session))
             .arg(hash(token))
@@ -101,11 +101,11 @@ impl RefreshTokens for RedisRefreshTokens {
             .arg(nonce)
             .arg(millis(self.settings.retry_within))
             .arg(millis(self.settings.lifetime))
-            .invoke_async(&mut self.redis.clone())
+            .invoke_async::<(String, String)>(&mut self.redis.clone())
             .await
             .map_err(Unavailable::new)?;
 
-        Ok(match &*result {
+        Ok(match result.as_str() {
             "renewed" => Rotation::Renewed {
                 session,
                 token: self.replacement(session, token, &nonce).into(),

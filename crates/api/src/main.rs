@@ -23,6 +23,10 @@ async fn main() -> anyhow::Result<()> {
 
     infrastructure::choose_tls();
 
+    run().await
+}
+
+async fn run() -> anyhow::Result<()> {
     let config = Config::load().context("invalid settings")?;
     telemetry::init(config.log_format);
 

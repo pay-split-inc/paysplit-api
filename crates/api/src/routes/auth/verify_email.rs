@@ -38,6 +38,7 @@ pub async fn verify_email(
     let network = network(caller.ip);
     let limit = state.sign_up.per_ip;
     enforce(&state.limiter, "verify-email-ip", &network, limit).await?;
+
     limits::check_lock(&state.lockout, SIGN_IN, email.as_str()).await?;
 
     let verified = verify_email::verify_email(
@@ -54,6 +55,7 @@ pub async fn verify_email(
     if !verified {
         return Err(wrong_details(&state, &email, &caller).await);
     }
+
     limits::forget_failures(&state.lockout, SIGN_IN, email.as_str()).await?;
     Ok(Json(Outcome::VERIFIED))
 }

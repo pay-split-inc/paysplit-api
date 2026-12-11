@@ -19,3 +19,5 @@ check:
     cargo fmt --all --check
     cargo clippy --workspace --all-targets
 
+sqlx-prepare:
+    cargo sqlx prepare --workspace --check

@@ -15,13 +15,21 @@ application = { workspace = true }
 domain = { workspace = true }
 hex = { workspace = true }
 hmac = { workspace = true }
+jsonwebtoken = { workspace = true }
 rand = { workspace = true }
 redis = { workspace = true }
+reqwest = { workspace = true }
 riverqueue = { workspace = true }
+rustls = { workspace = true }
 secrecy = { workspace = true }
 serde = { workspace = true }
 sha2 = { workspace = true }
 sqlx = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
+tracing = { workspace = true }
 uuid = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+wiremock = { workspace = true }

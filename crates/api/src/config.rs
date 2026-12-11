@@ -11,13 +11,23 @@ use figment::{
     providers::{Env, Serialized},
 };
 use infrastructure::{
-    identity::HashSettings, jobs::JobSettings, lockout::LockoutPolicy, otp::OtpSettings,
-    postgres::PoolSettings, redis::RedisSettings,
+    email::BrevoSettings,
+    identity::{AccessTokenSettings, HashSettings, SessionSettings},
+    jobs::JobSettings,
+    lockout::LockoutPolicy,
+    otp::OtpSettings,
+    postgres::PoolSettings,
+    redis::RedisSettings,
+    refresh::RefreshSettings,
 };
 use secrecy::SecretString;
 use serde::Deserialize;
 
-use crate::{limits::Limit, middleware::HttpSettings, routes::auth::sign_up::SignUpSettings};
+use crate::{
+    limits::Limit,
+    middleware::HttpSettings,
+    routes::auth::{cookie::CookieSettings, sign_up::SignUpSettings},
+};
 
 /// `SecretString` keeps passwords out of logs.
 #[derive(Debug, Deserialize)]
@@ -30,6 +40,9 @@ pub struct Config {
     pub database_system_url: SecretString,
     pub redis_url: SecretString,
     pub otp_secret: SecretString,
+    pub token_secret: SecretString,
+    pub brevo_api_key: SecretString,
+    pub email_from: String,
     pub port: u16,
     pub log_format: LogFormat,
 
@@ -78,6 +91,24 @@ pub struct Config {
     pub sign_up_max_per_ip: u32,
     #[serde(with = "humantime_serde")]
     pub sign_up_window: Duration,
+
+    pub login_max_per_ip: u32,
+    #[serde(with = "humantime_serde")]
+    pub login_window: Duration,
+    #[serde(with = "humantime_serde")]
+    pub access_token_lifetime: Duration,
+    #[serde(with = "humantime_serde")]
+    pub session_idle: Duration,
+    #[serde(with = "humantime_serde")]
+    pub session_longest: Duration,
+    #[serde(with = "humantime_serde")]
+    pub refresh_retry_within: Duration,
+    pub cookie_secure: bool,
+
+    pub brevo_url: String,
+    pub email_from_name: String,
+    #[serde(with = "humantime_serde")]
+    pub email_timeout: Duration,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -121,6 +152,16 @@ impl Config {
             .merge(Serialized::default("sign_up_max_per_email", 5))
             .merge(Serialized::default("sign_up_max_per_ip", 30))
             .merge(Serialized::default("sign_up_window", "1h"))
+            .merge(Serialized::default("login_max_per_ip", 30))
+            .merge(Serialized::default("login_window", "15m"))
+            .merge(Serialized::default("access_token_lifetime", "15m"))
+            .merge(Serialized::default("session_idle", "7d"))
+            .merge(Serialized::default("session_longest", "30d"))
+            .merge(Serialized::default("refresh_retry_within", "20s"))
+            .merge(Serialized::default("cookie_secure", true))
+            .merge(Serialized::default("brevo_url", "https://api.brevo.com"))
+            .merge(Serialized::default("email_from_name", "PaySplit"))
+            .merge(Serialized::default("email_timeout", "10s"))
     }
 
     pub fn load() -> Result<Self, Box<figment::Error>> {
@@ -182,7 +223,66 @@ impl Config {
             secret: self.otp_secret.clone(),
             lifetime: self.otp_lifetime,
             max_tries: self.otp_max_tries,
-            resend_after: self.otp_resend_after,
+        }
+    }
+
+    #[must_use]
+    pub fn resend_code(&self) -> Limit {
+        Limit {
+            max: 1,
+            window: self.otp_resend_after,
+        }
+    }
+
+    #[must_use]
+    pub fn log_in_per_ip(&self) -> Limit {
+        Limit {
+            max: self.login_max_per_ip,
+            window: self.login_window,
+        }
+    }
+
+    #[must_use]
+    pub fn access_tokens(&self) -> AccessTokenSettings {
+        AccessTokenSettings {
+            secret: self.token_secret.clone(),
+            lifetime: self.access_token_lifetime,
+        }
+    }
+
+    #[must_use]
+    pub fn refresh_tokens(&self) -> RefreshSettings {
+        RefreshSettings {
+            secret: self.token_secret.clone(),
+            lifetime: self.session_idle,
+            retry_within: self.refresh_retry_within,
+        }
+    }
+
+    #[must_use]
+    pub fn sessions(&self) -> SessionSettings {
+        SessionSettings {
+            idle: self.session_idle,
+            longest: self.session_longest,
+        }
+    }
+
+    #[must_use]
+    pub fn cookie(&self) -> CookieSettings {
+        CookieSettings {
+            secure: self.cookie_secure,
+            lifetime: self.session_idle,
+        }
+    }
+
+    #[must_use]
+    pub fn brevo(&self) -> BrevoSettings {
+        BrevoSettings {
+            url: self.brevo_url.clone(),
+            api_key: self.brevo_api_key.clone(),
+            from: self.email_from.clone(),
+            from_name: self.email_from_name.clone(),
+            timeout: self.email_timeout,
         }
     }
 
@@ -234,6 +334,9 @@ mod tests {
             .merge(("database_system_url", "postgres://db"))
             .merge(("redis_url", "redis://cache"))
             .merge(("otp_secret", "secret"))
+            .merge(("token_secret", "secret"))
+            .merge(("brevo_api_key", "key"))
+            .merge(("email_from", "hello@paysplit.test"))
     }
 
     #[test]
@@ -281,7 +384,8 @@ mod tests {
             let value = value
                 .as_str()
                 .map(str::to_owned)
-                .or_else(|| value.to_i128().map(|n| n.to_string()));
+                .or_else(|| value.to_i128().map(|n| n.to_string()))
+                .or_else(|| value.to_bool().map(|b| b.to_string()));
             assert_eq!(example.get(&name), value.as_ref(), "{name}");
         }
     }

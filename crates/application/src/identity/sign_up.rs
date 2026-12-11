@@ -21,6 +21,14 @@ pub trait PasswordHasher: Send + Sync {
         &self,
         password: &NewPassword,
     ) -> impl Future<Output = Result<PasswordHash, Unavailable>> + Send;
+
+    /// Does `password` match? Takes as long when there's no hash to compare it with, so
+    /// the time taken doesn't reveal which emails have accounts.
+    fn matches(
+        &self,
+        password: &SecretString,
+        hash: Option<&PasswordHash>,
+    ) -> impl Future<Output = Result<bool, Unavailable>> + Send;
 }
 
 pub trait Accounts: Send + Sync {

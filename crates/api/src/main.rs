@@ -5,6 +5,13 @@ use std::net::{Ipv4Addr, SocketAddr};
 use anyhow::Context;
 use api::{AppState, config::Config, telemetry};
 use infrastructure::{
+    email::Brevo,
+    identity::PostgresContacts,
+    jobs::{
+        self,
+        email::{Emailer, add_workers},
+    },
+    otp::RedisOtpStore,
     postgres::{self, AppPool, SystemPool},
     redis,
 };
@@ -13,6 +20,8 @@ use tokio::{net::TcpListener, signal};
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     dotenvy::dotenv().ok(); // `.env` only exists on your machine
+
+    infrastructure::choose_tls();
 
     let config = Config::load().context("invalid settings")?;
     telemetry::init(config.log_format);
@@ -33,6 +42,16 @@ async fn main() -> anyhow::Result<()> {
     system.check().await.context("DATABASE_SYSTEM_URL")?;
 
     let redis = redis::connect(&config.redis_url, &config.redis()).context("invalid REDIS_URL")?;
+    let emailer = Emailer {
+        contacts: PostgresContacts(system.clone()),
+        otps: RedisOtpStore::new(redis.clone(), config.otp()).context("invalid OTP_*")?,
+        mailer: Brevo::new(config.brevo()).context("invalid BREVO_* or EMAIL_*")?,
+        code_lifetime: config.otp_lifetime,
+    };
+    let mut workers = jobs::Workers::new();
+    add_workers(&mut workers, emailer).context("job workers")?;
+    let jobs = jobs::client(&system, workers, &config.jobs()).context("job client")?;
+
     let state = AppState::new(&config, db, system, redis)?;
 
     let addr = SocketAddr::from((Ipv4Addr::UNSPECIFIED, config.port));
@@ -46,10 +65,18 @@ async fn main() -> anyhow::Result<()> {
     // Handlers can see the address each connection comes from.
     let app = app.into_make_service_with_connect_info::<SocketAddr>();
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .context("server error")
+    let mut jobs = jobs.start().context("starting jobs")?;
+
+    let server = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal());
+    tokio::select! {
+        result = server => result.context("server error")?,
+        // Without it no emails go out, so stop and let the host restart us.
+        result = jobs.wait() => {
+            result.context("jobs stopped")?;
+            anyhow::bail!("jobs stopped");
+        }
+    }
+    jobs.stop().await.context("stopping jobs")
 }
 
 /// Wait for Ctrl+C, or the SIGTERM a host sends before stopping us.

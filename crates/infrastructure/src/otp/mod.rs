@@ -5,17 +5,14 @@ use std::time::Duration;
 use ::redis::{RedisError, Script, aio::ConnectionManager};
 use application::{
     Unavailable,
-    identity::otp::{OtpPurpose, OtpStore, SendPermission},
+    identity::otp::{OtpPurpose, OtpStore},
 };
 use domain::identity::UserId;
 use hmac::{Hmac, KeyInit, Mac};
 use secrecy::{ExposeSecret, SecretString};
 use sha2::Sha256;
 
-use crate::{
-    rate_limit::{Attempt, RateLimiter},
-    redis::{millis, private_key},
-};
+use crate::redis::{millis, private_key};
 
 #[derive(Debug, Clone)]
 pub struct OtpSettings {
@@ -24,8 +21,6 @@ pub struct OtpSettings {
     pub secret: SecretString,
     pub lifetime: Duration,
     pub max_tries: u32,
-    /// The wait between sending one code and the next.
-    pub resend_after: Duration,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -41,10 +36,8 @@ impl OtpSettings {
         if self.max_tries == 0 {
             return Err(InvalidSettings("max tries must be at least 1"));
         }
-        if self.lifetime < second || self.resend_after < second {
-            return Err(InvalidSettings(
-                "lifetime and resend after must be at least 1 second",
-            ));
+        if self.lifetime < second {
+            return Err(InvalidSettings("lifetime must be at least 1 second"));
         }
         Ok(())
     }
@@ -53,7 +46,6 @@ impl OtpSettings {
 #[derive(Clone)]
 pub struct RedisOtpStore {
     redis: ConnectionManager,
-    limiter: RateLimiter,
     settings: OtpSettings,
     verify: Script,
 }
@@ -62,7 +54,6 @@ impl RedisOtpStore {
     pub fn new(redis: ConnectionManager, settings: OtpSettings) -> Result<Self, InvalidSettings> {
         settings.validate()?;
         Ok(Self {
-            limiter: RateLimiter::new(redis.clone()),
             redis,
             settings,
             verify: Script::new(include_str!("verify.lua")),
@@ -79,24 +70,6 @@ impl RedisOtpStore {
 }
 
 impl OtpStore for RedisOtpStore {
-    async fn ask_to_send(
-        &self,
-        purpose: OtpPurpose,
-        user: UserId,
-    ) -> Result<SendPermission, Unavailable> {
-        let action = format!("otp-send:{}", name(purpose));
-        let attempt = self
-            .limiter
-            .hit(&action, &user.0.to_string(), 1, self.settings.resend_after)
-            .await
-            .map_err(Unavailable::new)?;
-
-        Ok(match attempt {
-            Attempt::Allowed => SendPermission::Granted,
-            Attempt::Blocked { retry_after } => SendPermission::Wait(retry_after),
-        })
-    }
-
     async fn issue(&self, purpose: OtpPurpose, user: UserId) -> Result<SecretString, Unavailable> {
         let code = format!("{:06}", rand::random_range(0..1_000_000));
 
@@ -159,7 +132,7 @@ mod tests {
     use super::{
         Duration,
         OtpPurpose::{ResetPassword, VerifyEmail},
-        OtpSettings, OtpStore, RedisOtpStore, SendPermission, UserId, key,
+        OtpSettings, OtpStore, RedisOtpStore, UserId, key,
     };
     use crate::redis::{RedisSettings, connect, connect_for_tests};
 
@@ -168,7 +141,6 @@ mod tests {
             secret: "a test secret of thirty-two chars!!".into(),
             lifetime: Duration::from_mins(10),
             max_tries: 3,
-            resend_after: Duration::from_mins(1),
         }
     }
 
@@ -273,24 +245,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn sending_again_has_to_wait() {
-        let resend_after = Duration::from_secs(1);
-        let (otps, user) = (
-            store(OtpSettings {
-                resend_after,
-                ..settings()
-            }),
-            new_user(),
-        );
-        let ask = || otps.ask_to_send(VerifyEmail, user);
-
-        assert_eq!(ask().await.expect("asked"), SendPermission::Granted);
-        assert!(matches!(ask().await, Ok(SendPermission::Wait(_))));
-        tokio::time::sleep(resend_after + Duration::from_millis(50)).await;
-        assert_eq!(ask().await.expect("asked"), SendPermission::Granted);
-    }
-
-    #[tokio::test]
     async fn redis_never_holds_the_code_itself() {
         let (otps, user) = (store(settings()), new_user());
         let code = otps.issue(VerifyEmail, user).await.expect("issued");
@@ -319,7 +273,6 @@ mod tests {
         let otps = RedisOtpStore::new(nothing_there.expect("valid URL"), settings());
         let (otps, user) = (otps.expect("valid settings"), new_user());
 
-        assert!(otps.ask_to_send(VerifyEmail, user).await.is_err());
         assert!(otps.issue(VerifyEmail, user).await.is_err());
         assert!(otps.verify(VerifyEmail, user, "123456").await.is_err());
     }
@@ -337,10 +290,6 @@ mod tests {
             },
             OtpSettings {
                 lifetime: Duration::ZERO,
-                ..settings()
-            },
-            OtpSettings {
-                resend_after: Duration::ZERO,
                 ..settings()
             },
         ];

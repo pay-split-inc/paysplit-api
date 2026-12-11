@@ -2,14 +2,16 @@ use application::{
     Unavailable,
     identity::{
         Caller,
+        credentials::{Credentials, Registered},
         sign_up::{Accounts, NewAccount, PasswordHash},
+        verify_email::Verifications,
     },
 };
-use domain::identity::UserId;
+use domain::identity::{Email, UserId, UserStatus};
 use secrecy::ExposeSecret;
 use uuid::Uuid;
 
-use super::events::record_anonymous;
+use super::events::{Actor, Event};
 use crate::{
     jobs::{
         Client,
@@ -78,16 +80,13 @@ impl Accounts for PostgresAccounts {
             .await
             .map_err(Unavailable::new)?;
 
-            record_anonymous(
-                &mut tx,
-                "registration_started",
-                "success",
-                UserId(id),
-                &account.email,
-                caller,
-            )
-            .await
-            .map_err(Unavailable::new)?;
+            let event = Event {
+                subject: Some(UserId(id)),
+                email: Some(&account.email),
+                caller: Some(caller),
+                ..Event::success("registration_started", Actor::Anonymous)
+            };
+            event.record(&mut tx).await.map_err(Unavailable::new)?;
 
             self.jobs
                 .insert(SendVerificationCode { user_id: id })
@@ -127,11 +126,94 @@ impl PostgresAccounts {
     }
 }
 
+impl Credentials for PostgresAccounts {
+    async fn find(&self, email: &Email) -> Result<Option<Registered>, Unavailable> {
+        let row: Option<(Uuid, String, String)> = sqlx::query_as(
+            "SELECT id, status, password_hash
+             FROM users JOIN user_credentials ON user_id = id WHERE email = $1",
+        )
+        .bind(email.as_str())
+        .fetch_optional(self.pool.pool())
+        .await
+        .map_err(Unavailable::new)?;
+
+        row.map(|(id, status, password)| {
+            Ok(Registered {
+                id: UserId(id),
+                status: UserStatus::parse(&status).map_err(Unavailable::new)?,
+                password: PasswordHash(password.into()),
+            })
+        })
+        .transpose()
+    }
+}
+
+impl Verifications for PostgresAccounts {
+    async fn activate(
+        &self,
+        user: UserId,
+        email: &Email,
+        password: &PasswordHash,
+        caller: &Caller,
+    ) -> Result<bool, Unavailable> {
+        let mut tx = self.pool.pool().begin().await.map_err(Unavailable::new)?;
+
+        // Wait for anyone signing up with this address right now, so that the next
+        // statement sees the password they chose.
+        sqlx::query("SELECT FROM users WHERE id = $1 FOR UPDATE")
+            .bind(user.0)
+            .execute(&mut *tx)
+            .await
+            .map_err(Unavailable::new)?;
+
+        let activated = sqlx::query(
+            "UPDATE users SET status = 'active', email_verified_at = now(), updated_at = now()
+             FROM user_credentials
+             WHERE id = $1 AND user_id = id AND status = 'pending' AND password_hash = $2",
+        )
+        .bind(user.0)
+        .bind(password.0.expose_secret())
+        .execute(&mut *tx)
+        .await
+        .map_err(Unavailable::new)?;
+        if activated.rows_affected() == 0 {
+            return Ok(false);
+        }
+
+        let event = Event {
+            subject: Some(user),
+            email: Some(email),
+            caller: Some(caller),
+            ..Event::success("email_verified", Actor::Anonymous)
+        };
+        event.record(&mut tx).await.map_err(Unavailable::new)?;
+        tx.commit().await.map_err(Unavailable::new)?;
+        Ok(true)
+    }
+
+    async fn resend_code(&self, email: &Email) -> Result<(), Unavailable> {
+        let user: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM users WHERE email = $1 AND status = 'pending'")
+                .bind(email.as_str())
+                .fetch_optional(self.pool.pool())
+                .await
+                .map_err(Unavailable::new)?;
+
+        if let Some(user_id) = user {
+            let job = self.jobs.insert(SendVerificationCode { user_id }).await;
+            job.map_err(Unavailable::new)?;
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use application::identity::{
         Caller,
+        credentials::Credentials,
         sign_up::{Accounts, NewAccount, PasswordHash, sign_up},
+        verify_email::Verifications,
     };
     use domain::identity::{Email, PasswordPolicy, PersonName};
     use sqlx::Row;
@@ -282,6 +364,43 @@ mod tests {
         first.expect("registered");
         second.expect("registered");
         assert_eq!(users(&pool).await.len(), 1);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn a_password_replaced_at_the_last_moment_does_not_get_activated(pool: PgPool) {
+        let accounts = accounts(&pool).await;
+        let (owner, stranger) = (ada("Owner"), ada("Stranger"));
+        let registered = accounts.register(&owner, &hash("Owner"), &caller()).await;
+        registered.expect("registered");
+        let checked = accounts.find(&owner.email).await.expect("looked");
+        let checked = checked.expect("found");
+
+        // The stranger's sign-up is under way, but not finished.
+        let mut tx = pool.begin().await.expect("tx");
+        for change in [
+            "UPDATE users SET first_name = 'Stranger'",
+            "UPDATE user_credentials SET password_hash = '$argon2id$Stranger'",
+        ] {
+            sqlx::query(change)
+                .execute(&mut *tx)
+                .await
+                .expect("changed");
+        }
+        let caller = caller();
+        let activate = accounts.activate(checked.id, &stranger.email, &checked.password, &caller);
+        let finish = async {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            tx.commit().await
+        };
+        let (activated, finished) = tokio::join!(activate, finish);
+
+        finished.expect("finished");
+        assert!(!activated.expect("answered"));
+        let status: String = sqlx::query_scalar("SELECT status FROM users")
+            .fetch_one(&pool)
+            .await
+            .expect("one user");
+        assert_eq!(status, "pending");
     }
 
     #[sqlx::test(migrations = false)]

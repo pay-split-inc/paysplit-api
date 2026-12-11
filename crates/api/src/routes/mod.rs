@@ -2,6 +2,7 @@
 
 pub mod auth;
 mod health;
+mod me;
 
 use axum::routing::{MethodRouter, get, post};
 
@@ -32,6 +33,36 @@ pub fn all() -> Vec<Route> {
             method: "post",
             path: "/v1/auth/sign-up",
             handler: post(auth::sign_up::sign_up),
+        },
+        Route {
+            method: "post",
+            path: "/v1/auth/verify-email",
+            handler: post(auth::verify_email::verify_email),
+        },
+        Route {
+            method: "post",
+            path: "/v1/auth/resend-code",
+            handler: post(auth::resend_code::resend_code),
+        },
+        Route {
+            method: "post",
+            path: "/v1/auth/login",
+            handler: post(auth::log_in::log_in),
+        },
+        Route {
+            method: "post",
+            path: "/v1/auth/refresh",
+            handler: post(auth::refresh::refresh),
+        },
+        Route {
+            method: "post",
+            path: "/v1/auth/logout",
+            handler: post(auth::log_out::log_out),
+        },
+        Route {
+            method: "get",
+            path: "/v1/me",
+            handler: get(me::me),
         },
     ]
 }

@@ -7,23 +7,30 @@ pub mod error;
 pub mod limits;
 pub mod middleware;
 pub mod routes;
+pub mod signed_in;
 pub mod telemetry;
+
+use std::time::Duration;
 
 use anyhow::{Context, ensure};
 use axum::Router;
 use infrastructure::{
-    identity::{Argon2Hasher, PostgresAccounts},
+    identity::{AccessTokens, Argon2Hasher, PostgresAccounts, PostgresProfiles, PostgresSessions},
     jobs,
     lockout::Lockout,
     otp::RedisOtpStore,
     postgres::{AppPool, SystemPool},
     rate_limit::RateLimiter,
     redis::ConnectionManager,
+    refresh::RedisRefreshTokens,
 };
 
 use crate::{
-    config::Config, error::ApiError, middleware::HttpSettings,
-    routes::auth::sign_up::SignUpSettings,
+    config::Config,
+    error::ApiError,
+    limits::Limit,
+    middleware::HttpSettings,
+    routes::auth::{cookie::CookieSettings, sign_up::SignUpSettings},
 };
 
 /// Everything handlers need. Cloned per request, so fields must be cheap to clone.
@@ -37,6 +44,14 @@ pub struct AppState {
     pub accounts: PostgresAccounts,
     pub hasher: Argon2Hasher,
     pub sign_up: SignUpSettings,
+    /// The wait between one code and the next.
+    pub resend_code: Limit,
+    pub log_in_per_ip: Limit,
+    pub access_tokens: AccessTokens,
+    pub refresh_tokens: RedisRefreshTokens,
+    pub sessions: PostgresSessions,
+    pub profiles: PostgresProfiles,
+    pub cookie: CookieSettings,
 }
 
 impl AppState {
@@ -50,6 +65,15 @@ impl AppState {
             config.password_min_characters >= 8,
             "PASSWORD_MIN_CHARACTERS must be at least 8"
         );
+        ensure!(
+            config.otp_resend_after >= Duration::from_secs(1),
+            "OTP_RESEND_AFTER must be at least 1s"
+        );
+        ensure!(
+            config.access_token_lifetime <= config.session_idle
+                && config.session_idle <= config.session_longest,
+            "ACCESS_TOKEN_LIFETIME, SESSION_IDLE and SESSION_LONGEST must go from short to long"
+        );
         let jobs = jobs::insert_only(&system).context("job client")?;
 
         Ok(Self {
@@ -58,6 +82,15 @@ impl AppState {
             hasher: Argon2Hasher::new(&config.hash()).context("invalid PASSWORD_HASH_*")?,
             accounts: PostgresAccounts::new(system.clone(), jobs),
             sign_up: config.sign_up(),
+            resend_code: config.resend_code(),
+            log_in_per_ip: config.log_in_per_ip(),
+            access_tokens: AccessTokens::new(&config.access_tokens())
+                .context("invalid TOKEN_SECRET or ACCESS_TOKEN_LIFETIME")?,
+            refresh_tokens: RedisRefreshTokens::new(redis.clone(), config.refresh_tokens())
+                .context("invalid TOKEN_SECRET or SESSION_IDLE")?,
+            sessions: PostgresSessions::new(db.clone(), system.clone(), config.sessions()),
+            profiles: PostgresProfiles(db.clone()),
+            cookie: config.cookie(),
             limiter: RateLimiter::new(redis),
             db,
             system,

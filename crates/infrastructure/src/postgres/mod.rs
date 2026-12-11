@@ -10,6 +10,8 @@ use sqlx::{Executor, postgres::PgPoolOptions};
 // Re-exported so `api` can name the pool without depending on sqlx.
 pub use sqlx::PgPool;
 
+#[cfg(test)]
+pub(crate) use logins::log_in;
 pub use logins::{AppPool, LoginError, SystemPool};
 
 #[derive(Debug, thiserror::Error)]

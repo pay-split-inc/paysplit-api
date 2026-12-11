@@ -2,7 +2,7 @@
 
 use std::net::{Ipv4Addr, SocketAddr};
 
-use anyhow::{Context};
+use anyhow::Context;
 use api::{AppState, config::Config, telemetry};
 use infrastructure::{
     email::Brevo,

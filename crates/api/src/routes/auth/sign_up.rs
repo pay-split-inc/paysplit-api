@@ -72,7 +72,7 @@ fn validate(
         PersonName::parse(&request.first_name).map_err(|err| bad_name("first_name", err));
     let last_name = PersonName::parse(&request.last_name).map_err(|err| bad_name("last_name", err));
     let email = parse_email(&request.email);
-    
+
     // The password is compared with the email, so it has to wait for a good one.
     let password = email.as_ref().ok().map(|email| {
         policy

@@ -1,6 +1,6 @@
 //! Refresh tokens, kept in Redis until they expire. Only hashes are stored.
 
-use std::{ops::Deref, time::Duration};
+use std::time::Duration;
 
 use ::redis::{Script, aio::ConnectionManager};
 use application::{
@@ -105,7 +105,7 @@ impl RefreshTokens for RedisRefreshTokens {
             .await
             .map_err(Unavailable::new)?;
 
-        Ok(match result.deref() {
+        Ok(match result.as_str() {
             "renewed" => Rotation::Renewed {
                 session,
                 token: self.replacement(session, token, &nonce).into(),

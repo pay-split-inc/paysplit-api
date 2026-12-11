@@ -55,7 +55,7 @@ pub async fn verify_email(
     if !verified {
         return Err(wrong_details(&state, &email, &caller).await);
     }
-    
+
     limits::forget_failures(&state.lockout, SIGN_IN, email.as_str()).await?;
     Ok(Json(Outcome::VERIFIED))
 }

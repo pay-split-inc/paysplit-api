@@ -40,7 +40,7 @@ async fn main() -> anyhow::Result<()> {
     let otps = RedisOtpStore::new(redis.clone(), config.otp()).context("invalid OTP_*")?;
 
     let addr = SocketAddr::from((Ipv4Addr::UNSPECIFIED, config.port));
-    
+
     let listener = TcpListener::bind(addr)
         .await
         .with_context(|| format!("can't listen on {addr}"))?;

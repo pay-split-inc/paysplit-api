@@ -29,23 +29,16 @@ pub enum ApiError {
     Internal,
 }
 
-#[derive(Debug, Serialize, thiserror::Error)]
-pub enum ErrorCode {
-    #[error("not_found")]
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ErrorCode {
     NotFound,
-    #[error("method_not_allowed")]
     MethodNotAllowed,
-    #[error("database_unavailable")]
     DbUnavailable,
-    #[error("payload_too_large")]
     PayloadTooLarge,
-    #[error("unsupported_media_type")]
     UnsupportedMediaType,
-    #[error("invalid_body")]
     InvalidBody,
-    #[error("timed_out")]
-    Timedout,
-    #[error("internal")]
+    TimedOut,
     Internal,
 }
 
@@ -56,52 +49,48 @@ struct ErrorBody {
 
 #[derive(Serialize)]
 struct ErrorDetail {
-    code: String,
-    message: String,
+    code: ErrorCode,
+    message: &'static str,
 }
 
 impl ApiError {
-    pub fn get_error(&self) -> (StatusCode, String, String) {
+    fn get_error(&self) -> (StatusCode, ErrorCode, &'static str) {
         match &self {
-            Self::NotFound => (
-                StatusCode::NOT_FOUND,
-                ErrorCode::NotFound.to_string(),
-                "Not found.".to_owned(),
-            ),
+            Self::NotFound => (StatusCode::NOT_FOUND, ErrorCode::NotFound, "Not found."),
             Self::MethodNotAllowed => (
                 StatusCode::METHOD_NOT_ALLOWED,
-                ErrorCode::MethodNotAllowed.to_string(),
-                "That method isn't allowed here.".to_owned(),
+                ErrorCode::MethodNotAllowed,
+                "That method isn't allowed here.",
             ),
             Self::DbUnavailable(_) => (
                 StatusCode::SERVICE_UNAVAILABLE,
-                ErrorCode::DbUnavailable.to_string(),
-                "The database is unavailable. Try again shortly.".to_owned(),
+                ErrorCode::DbUnavailable,
+                "The database is unavailable. Try again shortly.",
             ),
             Self::PayloadTooLarge => (
                 StatusCode::PAYLOAD_TOO_LARGE,
-                ErrorCode::PayloadTooLarge.to_string(),
-                "The request is too large.".to_owned(),
+                ErrorCode::PayloadTooLarge,
+                "The request is too large.",
             ),
             Self::NotJson => (
                 StatusCode::UNSUPPORTED_MEDIA_TYPE,
-                ErrorCode::UnsupportedMediaType.to_string(),
-                "Send JSON, with `Content-Type: application/json`.".to_owned(),
+                ErrorCode::UnsupportedMediaType,
+                "Send JSON, with `Content-Type: application/json`.",
             ),
             Self::InvalidBody => (
                 StatusCode::BAD_REQUEST,
-                ErrorCode::InvalidBody.to_string(),
-                "The request isn't valid JSON, or has the wrong fields.".to_owned(),
+                ErrorCode::InvalidBody,
+                "The request isn't valid JSON, or has the wrong fields.",
             ),
             Self::TimedOut => (
                 StatusCode::SERVICE_UNAVAILABLE,
-                ErrorCode::Timedout.to_string(),
-                "That took too long. Try again shortly.".to_owned(),
+                ErrorCode::TimedOut,
+                "That took too long. Try again shortly.",
             ),
             Self::Internal => (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                ErrorCode::Internal.to_string(),
-                "Something went wrong on our side.".to_owned(),
+                ErrorCode::Internal,
+                "Something went wrong on our side.",
             ),
         }
     }

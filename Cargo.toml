@@ -48,6 +48,15 @@ axum = "0.8"
 dotenvy = "0.15"
 humantime-serde = "1.1" # durations like "15m" in settings
 figment = { version = "0.10", features = ["env"] }
+reqwest = { version = "0.13", default-features = false, features = [
+    "json",
+    "rustls",
+] }
+rustls = { version = "0.23", default-features = false, features = [
+    "aws_lc_rs",
+    "std",
+    "tls12",
+] }
 tokio = { version = "1.54", features = [
     "macros",
     "net",
@@ -65,6 +74,7 @@ jsonschema = { version = "0.65", default-features = false }
 serde-saphyr = "3.0"
 serde_json = "1.0"
 tower = { version = "0.5", features = ["util"] }
+wiremock = "0.6"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"                 # this project never needs unsafe

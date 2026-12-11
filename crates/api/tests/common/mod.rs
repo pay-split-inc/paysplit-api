@@ -38,6 +38,8 @@ fn config(changes: &[(&str, Value)]) -> Config {
         .merge(("database_system_url", "unused"))
         .merge(("redis_url", redis_url))
         .merge(("otp_secret", "a test secret of thirty-two chars!!"))
+        .merge(("brevo_api_key", "unused"))
+        .merge(("email_from", "unused"))
         .merge(("password_hash_memory_kib", 64));
     for (name, value) in changes {
         settings = settings.merge((*name, value));

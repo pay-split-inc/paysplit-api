@@ -11,8 +11,8 @@ use figment::{
     providers::{Env, Serialized},
 };
 use infrastructure::{
-    identity::HashSettings, jobs::JobSettings, lockout::LockoutPolicy, otp::OtpSettings,
-    postgres::PoolSettings, redis::RedisSettings,
+    email::BrevoSettings, identity::HashSettings, jobs::JobSettings, lockout::LockoutPolicy,
+    otp::OtpSettings, postgres::PoolSettings, redis::RedisSettings,
 };
 use secrecy::SecretString;
 use serde::Deserialize;
@@ -30,6 +30,8 @@ pub struct Config {
     pub database_system_url: SecretString,
     pub redis_url: SecretString,
     pub otp_secret: SecretString,
+    pub brevo_api_key: SecretString,
+    pub email_from: String,
     pub port: u16,
     pub log_format: LogFormat,
 
@@ -78,6 +80,11 @@ pub struct Config {
     pub sign_up_max_per_ip: u32,
     #[serde(with = "humantime_serde")]
     pub sign_up_window: Duration,
+
+    pub brevo_url: String,
+    pub email_from_name: String,
+    #[serde(with = "humantime_serde")]
+    pub email_timeout: Duration,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -121,6 +128,9 @@ impl Config {
             .merge(Serialized::default("sign_up_max_per_email", 5))
             .merge(Serialized::default("sign_up_max_per_ip", 30))
             .merge(Serialized::default("sign_up_window", "1h"))
+            .merge(Serialized::default("brevo_url", "https://api.brevo.com"))
+            .merge(Serialized::default("email_from_name", "PaySplit"))
+            .merge(Serialized::default("email_timeout", "10s"))
     }
 
     pub fn load() -> Result<Self, Box<figment::Error>> {
@@ -187,6 +197,17 @@ impl Config {
     }
 
     #[must_use]
+    pub fn brevo(&self) -> BrevoSettings {
+        BrevoSettings {
+            url: self.brevo_url.clone(),
+            api_key: self.brevo_api_key.clone(),
+            from: self.email_from.clone(),
+            from_name: self.email_from_name.clone(),
+            timeout: self.email_timeout,
+        }
+    }
+
+    #[must_use]
     pub fn hash(&self) -> HashSettings {
         HashSettings {
             memory_kib: self.password_hash_memory_kib,
@@ -234,6 +255,8 @@ mod tests {
             .merge(("database_system_url", "postgres://db"))
             .merge(("redis_url", "redis://cache"))
             .merge(("otp_secret", "secret"))
+            .merge(("brevo_api_key", "key"))
+            .merge(("email_from", "hello@paysplit.test"))
     }
 
     #[test]

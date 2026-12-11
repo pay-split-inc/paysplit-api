@@ -28,3 +28,23 @@ pub(super) async fn record_anonymous(
     .await
     .map(|_| ())
 }
+
+/// Add to the history that we did something to an account ourselves.
+pub(super) async fn record_by_system(
+    db: &mut PgConnection,
+    event: &str,
+    subject: UserId,
+    email: &Email,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO auth_events
+            (event_type, outcome, actor_type, subject_user_id, identifier_masked)
+         VALUES ($1, 'success', 'system', $2, left($3, 100))",
+    )
+    .bind(event)
+    .bind(subject.0)
+    .bind(email.masked())
+    .execute(db)
+    .await
+    .map(|_| ())
+}

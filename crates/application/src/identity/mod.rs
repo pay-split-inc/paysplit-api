@@ -4,6 +4,7 @@ use std::net::IpAddr;
 
 use uuid::Uuid;
 
+pub mod emails;
 pub mod otp;
 pub mod sign_up;
 

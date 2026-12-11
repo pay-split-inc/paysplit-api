@@ -13,6 +13,7 @@ workspace = true
 anyhow = { workspace = true }
 application = { workspace = true }
 axum = { workspace = true }
+domain = { workspace = true }
 dotenvy = { workspace = true }
 figment = { workspace = true }
 humantime-serde = { workspace = true }

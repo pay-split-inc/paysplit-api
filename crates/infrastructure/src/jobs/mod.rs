@@ -32,6 +32,11 @@ pub fn client(
         .build()
 }
 
+/// Build a client that adds jobs but never runs any.
+pub fn insert_only(pool: &SystemPool) -> Result<Client, Error> {
+    Client::builder(pool.pool().clone()).build()
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;

@@ -1,8 +1,9 @@
 //! Every route in the API, in one list. A test checks it against `api/openapi.yaml`.
 
+pub mod auth;
 mod health;
 
-use axum::routing::{MethodRouter, get};
+use axum::routing::{MethodRouter, get, post};
 
 use crate::AppState;
 
@@ -21,9 +22,16 @@ impl std::fmt::Debug for Route {
 
 #[must_use]
 pub fn all() -> Vec<Route> {
-    vec![Route {
-        method: "get",
-        path: "/healthz",
-        handler: get(health::check),
-    }]
+    vec![
+        Route {
+            method: "get",
+            path: "/healthz",
+            handler: get(health::check),
+        },
+        Route {
+            method: "post",
+            path: "/v1/auth/sign-up",
+            handler: post(auth::sign_up::sign_up),
+        },
+    ]
 }

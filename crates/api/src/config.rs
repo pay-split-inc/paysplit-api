@@ -35,6 +35,7 @@ pub struct Config {
     #[serde(with = "humantime_serde")]
     pub request_timeout: Duration,
     pub max_body_bytes: usize,
+    pub trusted_proxies: usize,
 
     pub database_max_connections: u32,
     #[serde(with = "humantime_serde")]
@@ -84,6 +85,7 @@ impl Config {
             .merge(Serialized::default("log_format", "text"))
             .merge(Serialized::default("request_timeout", "15s"))
             .merge(Serialized::default("max_body_bytes", 65_536))
+            .merge(Serialized::default("trusted_proxies", 0))
             .merge(Serialized::default("database_max_connections", 10))
             .merge(Serialized::default("database_acquire_timeout", "3s"))
             .merge(Serialized::default("redis_connect_timeout", "2s"))
@@ -114,6 +116,7 @@ impl Config {
         HttpSettings {
             request_timeout: self.request_timeout,
             max_body_bytes: self.max_body_bytes,
+            trusted_proxies: self.trusted_proxies,
         }
     }
 

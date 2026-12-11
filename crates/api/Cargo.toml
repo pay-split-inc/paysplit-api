@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 anyhow = { workspace = true }
+application = { workspace = true }
 axum = { workspace = true }
 dotenvy = { workspace = true }
 figment = { workspace = true }

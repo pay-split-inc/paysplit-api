@@ -3,6 +3,7 @@
 
 use std::{any::Any, time::Duration};
 
+use application::identity::Caller;
 use axum::{
     Router,
     extract::{DefaultBodyLimit, Request, State},
@@ -11,19 +12,15 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use tower_http::{catch_panic::CatchPanicLayer, trace::TraceLayer};
-use uuid::Uuid;
 
-use crate::error::ApiError;
+use crate::{caller, error::ApiError};
 
 #[derive(Debug, Clone, Copy)]
 pub struct HttpSettings {
     pub request_timeout: Duration,
     pub max_body_bytes: usize,
+    pub trusted_proxies: usize,
 }
-
-/// Identifies one request in logs, audit events and the `X-Request-Id` header.
-#[derive(Debug, Clone, Copy)]
-pub struct RequestId(pub Uuid);
 
 /// Protect every route in `router`. The last layer added runs first.
 pub fn protect(router: Router, settings: HttpSettings) -> Router {
@@ -34,13 +31,18 @@ pub fn protect(router: Router, settings: HttpSettings) -> Router {
         .layer(CatchPanicLayer::custom(on_panic))
         .layer(from_fn(add_security_headers))
         .layer(TraceLayer::new_for_http().make_span_with(span))
-        .layer(from_fn(add_request_id))
+        .layer(from_fn_with_state(settings, add_caller))
 }
 
-/// Always a new id: one sent by the client could be used to fake entries in our logs.
-async fn add_request_id(mut request: Request, next: Next) -> Response {
-    let id = Uuid::new_v4();
-    request.extensions_mut().insert(RequestId(id));
+/// Handlers read it with `Extension<Caller>`. Its id also goes in our logs.
+async fn add_caller(
+    State(settings): State<HttpSettings>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let caller = caller::identify(&request, settings.trusted_proxies);
+    let id = caller.request_id;
+    request.extensions_mut().insert(caller);
 
     let mut response = next.run(request).await;
     if let Ok(value) = HeaderValue::from_str(&id.to_string()) {
@@ -51,7 +53,10 @@ async fn add_request_id(mut request: Request, next: Next) -> Response {
 
 /// Logs the path without its query, which may hold something private.
 fn span(request: &Request) -> tracing::Span {
-    let id = request.extensions().get::<RequestId>().map(|id| id.0);
+    let id = request
+        .extensions()
+        .get::<Caller>()
+        .map(|caller| caller.request_id);
     tracing::info_span!(
         "request",
         id = ?id,

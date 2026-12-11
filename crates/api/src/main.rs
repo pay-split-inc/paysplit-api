@@ -29,6 +29,7 @@ async fn main() -> anyhow::Result<()> {
         .map(AppPool::new)
         .context("invalid DATABASE_APP_URL")?;
     db.check().await.context("DATABASE_APP_URL")?;
+
     let system = postgres::connect(&config.database_system_url, &config.pool())
         .map(SystemPool::new)
         .context("invalid DATABASE_SYSTEM_URL")?;
@@ -39,6 +40,7 @@ async fn main() -> anyhow::Result<()> {
     let otps = RedisOtpStore::new(redis.clone(), config.otp()).context("invalid OTP_*")?;
 
     let addr = SocketAddr::from((Ipv4Addr::UNSPECIFIED, config.port));
+    
     let listener = TcpListener::bind(addr)
         .await
         .with_context(|| format!("can't listen on {addr}"))?;
@@ -51,7 +53,11 @@ async fn main() -> anyhow::Result<()> {
         lockout,
         otps,
     };
-    axum::serve(listener, api::app(state, config.http()))
+    let app = api::app(state, config.http());
+    // Handlers can see the address each connection comes from.
+    let app = app.into_make_service_with_connect_info::<SocketAddr>();
+
+    axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await
         .context("server error")

@@ -19,9 +19,33 @@ pub enum ApiError {
     DbUnavailable(#[source] BoxError),
     #[error("request body too large")]
     PayloadTooLarge,
+    #[error("request body isn't JSON")]
+    NotJson,
+    #[error("request body can't be understood")]
+    InvalidBody,
     #[error("the handler took too long")]
     TimedOut,
     #[error("unexpected error")]
+    Internal,
+}
+
+#[derive(Debug, Serialize, thiserror::Error)]
+pub enum ErrorCode {
+    #[error("not_found")]
+    NotFound,
+    #[error("method_not_allowed")]
+    MethodNotAllowed,
+    #[error("database_unavailable")]
+    DbUnavailable,
+    #[error("payload_too_large")]
+    PayloadTooLarge,
+    #[error("unsupported_media_type")]
+    UnsupportedMediaType,
+    #[error("invalid_body")]
+    InvalidBody,
+    #[error("timed_out")]
+    Timedout,
+    #[error("internal")]
     Internal,
 }
 
@@ -32,40 +56,61 @@ struct ErrorBody {
 
 #[derive(Serialize)]
 struct ErrorDetail {
-    code: &'static str,
-    message: &'static str,
+    code: String,
+    message: String,
+}
+
+impl ApiError {
+    pub fn get_error(&self) -> (StatusCode, String, String) {
+        match &self {
+            Self::NotFound => (
+                StatusCode::NOT_FOUND,
+                ErrorCode::NotFound.to_string(),
+                "Not found.".to_owned(),
+            ),
+            Self::MethodNotAllowed => (
+                StatusCode::METHOD_NOT_ALLOWED,
+                ErrorCode::MethodNotAllowed.to_string(),
+                "That method isn't allowed here.".to_owned(),
+            ),
+            Self::DbUnavailable(_) => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                ErrorCode::DbUnavailable.to_string(),
+                "The database is unavailable. Try again shortly.".to_owned(),
+            ),
+            Self::PayloadTooLarge => (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                ErrorCode::PayloadTooLarge.to_string(),
+                "The request is too large.".to_owned(),
+            ),
+            Self::NotJson => (
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                ErrorCode::UnsupportedMediaType.to_string(),
+                "Send JSON, with `Content-Type: application/json`.".to_owned(),
+            ),
+            Self::InvalidBody => (
+                StatusCode::BAD_REQUEST,
+                ErrorCode::InvalidBody.to_string(),
+                "The request isn't valid JSON, or has the wrong fields.".to_owned(),
+            ),
+            Self::TimedOut => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                ErrorCode::Timedout.to_string(),
+                "That took too long. Try again shortly.".to_owned(),
+            ),
+            Self::Internal => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorCode::Internal.to_string(),
+                "Something went wrong on our side.".to_owned(),
+            ),
+        }
+    }
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let (status, code, message) = match &self {
-            Self::NotFound => (StatusCode::NOT_FOUND, "not_found", "Not found."),
-            Self::MethodNotAllowed => (
-                StatusCode::METHOD_NOT_ALLOWED,
-                "method_not_allowed",
-                "That method isn't allowed here.",
-            ),
-            Self::DbUnavailable(_) => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "db_unavailable",
-                "The database is unavailable. Try again shortly.",
-            ),
-            Self::PayloadTooLarge => (
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "payload_too_large",
-                "The request is too large.",
-            ),
-            Self::TimedOut => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "timed_out",
-                "That took too long. Try again shortly.",
-            ),
-            Self::Internal => (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "internal",
-                "Something went wrong on our side.",
-            ),
-        };
+        let (status, code, message) = self.get_error();
+
         if status.is_server_error() {
             // We log the real cause; the client only gets the safe message.
             tracing::error!(error = ?self, "request failed");

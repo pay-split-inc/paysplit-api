@@ -115,7 +115,7 @@ impl AppState {
             ),
             dojah: Dojah::new(&config.dojah()).context("invalid DOJAH_*")?,
             kyc: config.kyc(),
-            flutterwave: Flutterwave::new(&config.flutterwave())
+            flutterwave: Flutterwave::new(&config.flutterwave(), redis.clone())
                 .context("invalid FLW_SECRET_KEY")?,
             bank_lookups: config.bank_lookups(),
             cookie: config.cookie(),

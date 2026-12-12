@@ -1,16 +1,19 @@
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
+use ::redis::AsyncCommands;
 use application::{
     Unavailable,
     destinations::banks::{Bank, BankDirectory},
 };
 use domain::destinations::{BankAccount, BankCode};
 use reqwest::StatusCode;
-use serde::Deserialize;
-use serde::Serialize;
-use tokio::time::Instant;
+use serde::{Deserialize, Serialize};
 
 use super::{Flutterwave, FlutterwaveError};
+use crate::redis::millis;
 
 #[derive(Deserialize)]
 struct Banks {
@@ -79,24 +82,126 @@ impl Flutterwave {
     }
 }
 
+/// The list as kept in Redis, and when it was fetched.
+#[derive(Serialize, Deserialize)]
+struct SavedBanks {
+    fetched_at_ms: u64,
+    banks: Vec<SavedBank>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedBank {
+    code: String,
+    name: String,
+}
+
+impl SavedBanks {
+    fn age(&self) -> Duration {
+        Duration::from_millis(now_ms().saturating_sub(self.fetched_at_ms))
+    }
+
+    fn banks(&self) -> Arc<[Bank]> {
+        let banks = self.banks.iter().filter_map(|bank| {
+            let code = BankCode::parse(&bank.code).ok()?;
+            Some(Bank {
+                code,
+                name: bank.name.clone(),
+            })
+        });
+        banks.collect()
+    }
+}
+
+fn now_ms() -> u64 {
+    let since = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    millis(since)
+}
+
+/// Kept long after it stops being fresh, to fall back on when Flutterwave is down.
+const KEEP_FOR: Duration = Duration::from_hours(24 * 30);
+/// How long one copy of the API may take to fetch the list before another may try.
+const REFRESH_CLAIM: Duration = Duration::from_secs(15);
+
+impl Flutterwave {
+    /// A Redis failure only means asking Flutterwave instead.
+    async fn saved_banks(&self) -> Option<SavedBanks> {
+        let mut redis = self.redis.clone();
+        let saved: Option<String> = match redis.get(&self.banks_key).await {
+            Ok(saved) => saved,
+            Err(err) => {
+                tracing::warn!(error = %err, "can't read the saved list of banks");
+                return None;
+            }
+        };
+        serde_json::from_str(&saved?).ok()
+    }
+
+    async fn save_banks(&self, banks: &[Bank]) {
+        let saved = SavedBanks {
+            fetched_at_ms: now_ms(),
+            banks: banks
+                .iter()
+                .map(|bank| SavedBank {
+                    code: bank.code.as_str().to_owned(),
+                    name: bank.name.clone(),
+                })
+                .collect(),
+        };
+        let Ok(json) = serde_json::to_string(&saved) else {
+            return;
+        };
+        let mut redis = self.redis.clone();
+        let done: Result<(), _> = redis
+            .set_ex(&self.banks_key, json, KEEP_FOR.as_secs())
+            .await;
+        if let Err(err) = done {
+            tracing::warn!(error = %err, "can't save the list of banks");
+        }
+    }
+
+    /// Whether this copy of the API should be the one to fetch a new list.
+    async fn claim_refresh(&self) -> bool {
+        let mut redis = self.redis.clone();
+        let key = format!("{}:refreshing", self.banks_key);
+        let claimed: Result<Option<String>, _> = ::redis::cmd("SET")
+            .arg(&key)
+            .arg(1)
+            .arg("NX")
+            .arg("PX")
+            .arg(millis(REFRESH_CLAIM))
+            .query_async(&mut redis)
+            .await;
+        // If Redis can't say, fetching anyway is the safe choice.
+        claimed.map_or(true, |claimed| claimed.is_some())
+    }
+}
+
 impl BankDirectory for Flutterwave {
     async fn banks(&self) -> Result<Arc<[Bank]>, Unavailable> {
-        // Held while asking, so many requests at once ask only once.
-        let mut saved = self.banks.lock().await;
-        if let Some((at, banks)) = &*saved
-            && at.elapsed() < self.banks_lifetime
+        let saved = self.saved_banks().await;
+        if let Some(saved) = &saved
+            && saved.age() < self.banks_lifetime
         {
-            return Ok(Arc::clone(banks));
+            return Ok(saved.banks());
         }
-        match (self.fetch_banks().await, &*saved) {
+        // One copy of the API asks; the rest use the old list meanwhile, if there is one.
+        if let Some(old) = &saved
+            && !self.claim_refresh().await
+        {
+            return Ok(old.banks());
+        }
+
+        match (self.fetch_banks().await, saved) {
             (Ok(banks), _) => {
-                *saved = Some((Instant::now(), Arc::clone(&banks)));
+                self.save_banks(&banks).await;
                 Ok(banks)
             }
             // Banks rarely change, so an old list beats none.
-            (Err(err), Some((_, old))) => {
+            (Err(err), Some(old)) => {
                 tracing::warn!(error = %err, "using an old list of banks");
-                Ok(Arc::clone(old))
+                Ok(old.banks())
             }
             (Err(err), None) => Err(Unavailable::new(err)),
         }
@@ -120,7 +225,10 @@ mod tests {
     };
 
     use super::{BankAccount, BankCode, BankDirectory, Flutterwave};
-    use crate::flutterwave::FlutterwaveSettings;
+    use crate::{
+        flutterwave::FlutterwaveSettings,
+        redis::{RedisSettings, connect, connect_for_tests},
+    };
 
     fn settings(url: &str, banks_lifetime: Duration) -> FlutterwaveSettings {
         FlutterwaveSettings {
@@ -133,7 +241,7 @@ mod tests {
 
     fn client(server: &MockServer) -> Flutterwave {
         let settings = settings(&server.uri(), Duration::from_mins(1));
-        Flutterwave::new(&settings).expect("valid")
+        Flutterwave::new(&settings, connect_for_tests()).expect("valid")
     }
 
     fn account(bank: &str) -> BankAccount {
@@ -215,15 +323,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_list_of_banks_is_remembered() {
+    async fn every_copy_of_the_api_shares_one_list() {
         let server = server(ResponseTemplate::new(500)).await;
-        let client = client(&server);
-        let (a, b) = tokio::join!(client.banks(), client.banks());
-        assert_eq!(a.expect("banks"), b.expect("banks"));
+        let (one, two) = (client(&server), client(&server));
 
-        let names = client.banks().await.expect("banks");
+        let names = one.banks().await.expect("banks");
         let names: Vec<_> = names.iter().map(|bank| &*bank.name).collect();
         assert_eq!(names, ["access Bank", "Zenith Bank"]);
+        assert_eq!(two.banks().await.expect("banks").len(), 2);
         assert_eq!(server.received_requests().await.expect("seen").len(), 1);
     }
 
@@ -235,24 +342,35 @@ mod tests {
             .up_to_n_times(1)
             .mount(&server)
             .await;
-        let client = Flutterwave::new(&settings(&server.uri(), Duration::ZERO)).expect("valid");
+        let settings = settings(&server.uri(), Duration::ZERO);
+        let client = Flutterwave::new(&settings, connect_for_tests()).expect("valid");
 
         assert_eq!(client.banks().await.expect("new").len(), 2);
+        // Out of date at once, and Flutterwave now fails.
         assert_eq!(client.banks().await.expect("old").len(), 2);
         assert_eq!(server.received_requests().await.expect("seen").len(), 2);
     }
 
-    #[test]
-    fn the_key_is_required_and_never_shows_up_in_logs() {
+    #[tokio::test]
+    async fn banks_still_come_when_redis_is_down() {
+        let server = server(ResponseTemplate::new(500)).await;
+        let down = connect(&"redis://127.0.0.1:1".into(), &RedisSettings::FOR_TESTS);
+        let settings = settings(&server.uri(), Duration::from_mins(1));
+        let client = Flutterwave::new(&settings, down.expect("valid URL")).expect("valid");
+        assert_eq!(client.banks().await.expect("banks").len(), 2);
+    }
+
+    #[tokio::test] // the Redis connection needs a runtime
+    async fn the_key_is_required_and_never_shows_up_in_logs() {
         let good = settings("http://x.test", Duration::ZERO);
         assert!(!format!("{good:?}").contains("test-key"));
-        let client = Flutterwave::new(&good).expect("valid");
+        let client = Flutterwave::new(&good, connect_for_tests()).expect("valid");
         assert!(!format!("{client:?}").contains("test-key"));
 
         let no_key = FlutterwaveSettings {
             secret_key: "".into(),
             ..good
         };
-        assert!(Flutterwave::new(&no_key).is_err());
+        assert!(Flutterwave::new(&no_key, connect_for_tests()).is_err());
     }
 }

@@ -28,6 +28,7 @@ use infrastructure::{
     rate_limit::RateLimiter,
     redis::ConnectionManager,
     refresh::RedisRefreshTokens,
+    salary::PostgresSalary,
     splitting::PostgresRules,
     verification::{IdCipher, PostgresVerifications},
 };
@@ -65,6 +66,8 @@ pub struct AppState {
     pub dojah: Dojah,
     pub kyc: KycSettings,
     pub flutterwave: Flutterwave,
+    pub salary: PostgresSalary,
+    pub payments: PaymentSettings,
     pub bank_lookups: Limit,
     pub cookie: CookieSettings,
 }
@@ -95,7 +98,9 @@ impl AppState {
             lockout: Lockout::new(redis.clone(), config.lockout()).context("invalid LOCKOUT_*")?,
             otps: RedisOtpStore::new(redis.clone(), config.otp()).context("invalid OTP_*")?,
             hasher: Argon2Hasher::new(&config.hash()).context("invalid PASSWORD_HASH_*")?,
-            accounts: PostgresAccounts::new(system.clone(), jobs),
+            accounts: PostgresAccounts::new(system.clone(), jobs.clone()),
+            salary: PostgresSalary::new(db.clone(), system.clone(), jobs, config.payment_wait),
+            payments: config.payments(),
             sign_up: config.sign_up(),
             resend_code: config.resend_code(),
             log_in_per_ip: config.log_in_per_ip(),
@@ -132,6 +137,15 @@ pub struct KycSettings {
     pub max_selfie_tries: u32,
     /// Checks of either kind, per person.
     pub checks: Limit,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct PaymentSettings {
+    /// Tries at opening a salary account, per person.
+    pub opens: Limit,
+    /// Whether the provider's test bank may be asked to pay in. Sandbox only.
+    pub test_payments: bool,
+    pub test_payment_limit: Limit,
 }
 
 /// Build the whole HTTP app.

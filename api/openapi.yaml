@@ -29,6 +29,10 @@ tags:
     description: |
       KYC, for Nigeria: a BVN or NIN, then a selfie. Money can't move until it's approved.
       Each check is limited per person, as it costs us money.
+  - name: salary
+    description: |
+      Each verified user's salary account: a real account number their employer pays into.
+      A payment only counts once the provider confirms it; then it's in the salary account.
 paths:
   /healthz:
     get:
@@ -903,6 +907,129 @@ paths:
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/salary-account:
+    get:
+      operationId: getSalaryAccount
+      tags: [salary]
+      summary: Your salary account
+      description: |
+        The account number to give your employer, and what's in it.
+      security: [{ accessToken: [] }]
+      responses:
+        "200":
+          description: Your salary account.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SalaryAccount" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      operationId: openSalaryAccount
+      tags: [salary]
+      summary: Open your salary account
+      description: |
+        Opens a permanent account number at the provider, once KYC is approved. Safe to
+        repeat: once you have one, it's returned as it is, and the provider isn't asked again.
+
+        The provider needs a BVN. If you verified with a BVN, that one is used and `bvn` is
+        ignored. If you verified with a NIN, send your BVN in `bvn`; it isn't kept.
+        Tries are limited per person.
+      security: [{ accessToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OpenSalaryAccount" }
+            example: {}
+      responses:
+        "200":
+          description: Your salary account, new or the one you had.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SalaryAccount" }
+        "400": { $ref: "#/components/responses/InvalidBody" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403":
+          description: "Your identity isn't verified yet. Code: `kyc_required`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422":
+          description: "The BVN is missing (you verified with a NIN) or isn't 11 digits. Code: `invalid_fields`, on `bvn`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/salary-payments:
+    get:
+      operationId: listSalaryPayments
+      tags: [salary]
+      summary: Payments into your salary account
+      description: |
+        The latest 50, newest first. `pending` ones are still waiting for the provider.
+      security: [{ accessToken: [] }]
+      responses:
+        "200":
+          description: Your payments.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SalaryPayments" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/salary-payments/test:
+    post:
+      operationId: startTestSalaryPayment
+      tags: [salary]
+      summary: Have the test bank pay you a salary
+      description: |
+        Sandbox only; elsewhere this is `404`. Asks the provider's test bank to pay the
+        amount into your salary account. It answers at once with a `pending` payment. The
+        money usually arrives within a minute, and the payment becomes `received` once the
+        provider confirms it. If it hasn't arrived in an hour, it becomes `failed`.
+
+        The whole amount counts as received: the provider's fee is ours to pay, not yours.
+        Limited per person.
+      security: [{ accessToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TestSalaryPayment" }
+            example:
+              amount_kobo: 25000000
+      responses:
+        "202":
+          description: Asked for. It's `pending` until the provider confirms it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SalaryPayment" }
+        "400": { $ref: "#/components/responses/InvalidBody" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404":
+          description: "Test payments are switched off here. Code: `not_found`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: "Open your salary account first. Code: `salary_account_first`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/InvalidFields" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 components:
   securitySchemes:
     accessToken: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -1301,6 +1428,47 @@ components:
           enum: [not_live, no_match, null]
           description: Why the last selfie wasn't accepted.
         selfie_tries_left: { type: integer, minimum: 0 }
+    SalaryAccount:
+      type: object
+      additionalProperties: false
+      required: [account_number, bank_name, balance_kobo, created_at]
+      properties:
+        account_number: { type: string, pattern: "^[0-9]{10}$" }
+        bank_name: { type: string }
+        balance_kobo: { type: integer, minimum: 0, description: "Received, and not yet split." }
+        created_at: { type: string, format: date-time }
+    OpenSalaryAccount:
+      type: object
+      additionalProperties: false
+      properties:
+        bvn: { type: string, description: "11 digits. Only needed if you verified with a NIN." }
+    TestSalaryPayment:
+      type: object
+      additionalProperties: false
+      required: [amount_kobo]
+      properties:
+        amount_kobo: { type: integer, minimum: 1, maximum: 10000000000000 }
+    SalaryPayment:
+      type: object
+      additionalProperties: false
+      required: [id, status, requested_kobo, amount_kobo, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [pending, received, failed] }
+        requested_kobo: { type: integer, minimum: 1 }
+        amount_kobo:
+          type: [integer, "null"]
+          minimum: 1
+          description: What arrived, once it's received. It's what counts.
+        created_at: { type: string, format: date-time }
+    SalaryPayments:
+      type: object
+      additionalProperties: false
+      required: [payments]
+      properties:
+        payments:
+          type: array
+          items: { $ref: "#/components/schemas/SalaryPayment" }
     FieldError:
       type: object
       additionalProperties: false
@@ -1343,6 +1511,7 @@ components:
                 - identity_first
                 - verification_finished
                 - kyc_required
+                - salary_account_first
                 - rule_not_active
                 - limit_reached
                 - locked

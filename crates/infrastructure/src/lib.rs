@@ -13,6 +13,7 @@ pub mod postgres;
 pub mod rate_limit;
 pub mod redis;
 pub mod refresh;
+pub mod salary;
 pub mod splitting;
 pub mod verification;
 

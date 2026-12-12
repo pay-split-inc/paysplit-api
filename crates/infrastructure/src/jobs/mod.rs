@@ -1,6 +1,7 @@
 //! Background jobs, run by River. Jobs are rows in Postgres, so they survive a restart.
 
 pub mod email;
+pub mod salary;
 
 use std::time::Duration;
 

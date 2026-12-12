@@ -42,6 +42,8 @@ pub enum ApiError {
     VerificationFinished,
     #[error("KYC isn't approved")]
     KycRequired,
+    #[error("there's no salary account yet")]
+    SalaryAccountFirst,
     #[error("a split rule sends money there")]
     HasRule,
     #[error("the split rule isn't active")]
@@ -120,6 +122,7 @@ enum ErrorCode {
     IdentityFirst,
     VerificationFinished,
     KycRequired,
+    SalaryAccountFirst,
     RuleNotActive,
     LimitReached,
     IncorrectDetails,
@@ -209,6 +212,11 @@ impl ApiError {
                 StatusCode::FORBIDDEN,
                 ErrorCode::KycRequired,
                 "Verify your identity before turning this on.",
+            ),
+            Self::SalaryAccountFirst => (
+                StatusCode::CONFLICT,
+                ErrorCode::SalaryAccountFirst,
+                "Open your salary account first.",
             ),
             Self::HasRule => (
                 StatusCode::CONFLICT,

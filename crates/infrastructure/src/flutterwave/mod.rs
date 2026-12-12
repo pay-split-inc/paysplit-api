@@ -1,6 +1,7 @@
 //! Talks to Flutterwave, which moves the real money.
 
 mod banks;
+mod collections;
 
 use std::time::Duration;
 

@@ -71,6 +71,7 @@ pub async fn create(
         (Ok(details), Ok(account)) => (details, account),
         (details, account) => return Err(bad(details.err(), account.err())),
     };
+
     let account = banks::verify(&state, identity.user, account).await?;
     let all = &state.beneficiaries;
     let made = all.create(identity.user, &details, &account).await?;
@@ -83,6 +84,7 @@ pub async fn list(
     State(state): State<AppState>,
 ) -> Result<Json<BeneficiaryList>, ApiError> {
     let found = state.beneficiaries.list(identity.user).await?;
+
     let beneficiaries = found.into_iter().map(BeneficiaryBody::from).collect();
     Ok(Json(BeneficiaryList { beneficiaries }))
 }
@@ -111,6 +113,7 @@ pub async fn update(
     );
     let account: Result<Option<BankAccount>, _> =
         request.account.as_ref().map(banks::validate).transpose();
+
     let (details, account) = match (details, account) {
         (Ok(details), Ok(account)) => (details, account),
         (details, account) => return Err(bad(details.err(), account.err())),
@@ -124,6 +127,7 @@ pub async fn update(
         }
         None => None,
     };
+    
     let updated = all.update(user, id, &details, account.as_ref()).await?;
     Ok(Json(updated.into()))
 }
@@ -145,10 +149,12 @@ fn details(
     narration: Option<&str>,
 ) -> Result<BeneficiaryDetails, Vec<FieldError>> {
     let name = fields::label("name", name);
+
     let category = BeneficiaryCategory::parse(category).map_err(|_| {
         let message = "Choose one of the categories.";
         FieldError::new("category", FieldCode::Invalid, message)
     });
+
     let narration = fields::optional_label("narration", narration);
 
     match (name, category, narration) {

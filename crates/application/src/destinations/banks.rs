@@ -45,6 +45,7 @@ pub async fn look_up(
 ) -> Result<VerifiedAccount, LookupError> {
     let banks = directory.banks().await?;
     let bank = banks.iter().find(|bank| bank.code == account.bank);
+    
     let bank = bank.ok_or(LookupError::UnknownBank)?;
     let owner = directory.owner(&account).await?;
     Ok(VerifiedAccount {

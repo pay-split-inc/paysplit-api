@@ -15,6 +15,7 @@ impl FromRequestParts<AppState> for SignedIn {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
         let header = parts.headers.get(header::AUTHORIZATION);
+
         let (scheme, token) = header
             .and_then(|value| value.to_str().ok()?.split_once(' '))
             .ok_or(ApiError::Unauthenticated)?;
@@ -24,9 +25,11 @@ impl FromRequestParts<AppState> for SignedIn {
 
         let identity = state.access_tokens.read(token.trim());
         let identity = identity.ok_or(ApiError::Unauthenticated)?;
+
         if !state.sessions.is_live(identity).await? {
             return Err(ApiError::Unauthenticated);
         }
+        
         Ok(Self(identity))
     }
 }

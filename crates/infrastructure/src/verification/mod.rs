@@ -37,6 +37,7 @@ type Row = (String, String, String, i32, Option<String>);
 impl Verifications for PostgresVerifications {
     async fn find(&self, user: UserId) -> Result<Verification, Unavailable> {
         let mut tx = self.app.begin(user).await.map_err(Unavailable::new)?;
+
         let row: Option<Row> = sqlx::query_as(
             "SELECT status, id_type, id_last4, selfie_tries, reason
              FROM identity_verifications WHERE user_id = $1",
@@ -49,6 +50,7 @@ impl Verifications for PostgresVerifications {
         let Some((status, id_type, last4, tries, reason)) = row else {
             return Ok(Verification::not_started());
         };
+
         Ok(Verification {
             status: KycStatus::parse(&status).map_err(Unavailable::new)?,
             id_type: Some(IdType::parse(&id_type).map_err(Unavailable::new)?),
@@ -60,6 +62,7 @@ impl Verifications for PostgresVerifications {
 
     async fn country(&self, user: UserId) -> Result<Option<String>, Unavailable> {
         let mut tx = self.app.begin(user).await.map_err(Unavailable::new)?;
+        
         let country: Option<Option<String>> =
             sqlx::query_scalar("SELECT country FROM users WHERE id = $1")
                 .bind(user.0)

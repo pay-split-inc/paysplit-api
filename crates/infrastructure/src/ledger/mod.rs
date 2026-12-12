@@ -117,7 +117,9 @@ pub async fn post(
 fn columns(posting: &Posting) -> (Vec<Uuid>, Vec<&'static str>, Vec<i64>) {
     let entries = posting.entries().iter();
     let account = entries.clone().map(|entry| entry.account.0).collect();
+
     let side = entries.clone().map(|entry| entry.side.as_str()).collect();
+
     let amount = entries.map(|entry| entry.amount.kobo()).collect();
     (account, side, amount)
 }

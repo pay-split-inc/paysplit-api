@@ -60,6 +60,7 @@ pub async fn status(
     State(state): State<AppState>,
 ) -> Result<Json<VerificationBody>, ApiError> {
     let found = state.verifications.find(identity.user).await?;
+
     Ok(Json(body(&state, &found)))
 }
 
@@ -71,6 +72,7 @@ pub async fn identity(
 ) -> Result<Json<VerificationBody>, ApiError> {
     let id_type = IdType::parse(&request.id_type)
         .map_err(|_| FieldError::new("id_type", FieldCode::Invalid, "Choose BVN or NIN."));
+
     let number = IdNumber::parse(&request.number).map_err(|_| {
         FieldError::new(
             "number",
@@ -78,6 +80,7 @@ pub async fn identity(
             "Enter the 11 digits of the number.",
         )
     });
+
     let (id_type, number) = match (id_type, number) {
         (Ok(id_type), Ok(number)) => (id_type, number),
         (id_type, number) => {
@@ -87,8 +90,11 @@ pub async fn identity(
     };
 
     limit(&state, identity.user.0).await?;
+
     let (store, checker) = (&state.verifications, &state.dojah);
+
     let found = submit_number(store, checker, identity.user, id_type, &number).await?;
+    
     Ok(Json(body(&state, &found)))
 }
 
@@ -112,6 +118,7 @@ pub async fn selfie(
 /// Each check costs us money, so they're limited per person.
 async fn limit(state: &AppState, user: uuid::Uuid) -> Result<(), ApiError> {
     let subject = user.to_string();
+
     enforce(&state.limiter, "kyc-check", &subject, state.kyc.checks).await
 }
 

@@ -80,6 +80,7 @@ pub async fn list(
     State(state): State<AppState>,
 ) -> Result<Json<WalletList>, ApiError> {
     let wallets = state.wallets.list(identity.user).await?;
+    
     let wallets = wallets.into_iter().map(WalletBody::from).collect();
     Ok(Json(WalletList { wallets }))
 }
@@ -102,9 +103,11 @@ pub async fn update(
     JsonBody(request): JsonBody<WalletRequest>,
 ) -> Result<Json<WalletBody>, ApiError> {
     let (wallets, details) = (&state.wallets, validate(&request)?);
+
     let wallet = wallets
         .update(identity.user, WalletId(id), &details)
         .await?;
+
     Ok(Json(wallet.into()))
 }
 
@@ -128,6 +131,7 @@ fn validate(request: &WalletRequest) -> Result<WalletDetails, ApiError> {
             "Choose one of the categories.",
         )
     });
+
     let target = request
         .target_kobo
         .map(|kobo| fields::amount("target_kobo", kobo))

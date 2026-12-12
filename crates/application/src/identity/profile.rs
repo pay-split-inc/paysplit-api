@@ -1,4 +1,4 @@
-use domain::identity::UserId;
+use domain::identity::{Country, Phone, UserId};
 
 use crate::Unavailable;
 
@@ -18,4 +18,11 @@ pub trait Profiles: Send + Sync {
         &self,
         user: UserId,
     ) -> impl Future<Output = Result<Option<Profile>, Unavailable>> + Send;
+
+    fn set_contact(
+        &self,
+        user: UserId,
+        country: &Country,
+        phone: &Phone,
+    ) -> impl Future<Output = Result<(), Unavailable>> + Send;
 }

@@ -2,12 +2,12 @@
 
 mod banks;
 
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
-use application::destinations::banks::Bank;
 use reqwest::{Client, RequestBuilder, Response, StatusCode, header::HeaderValue, redirect};
 use secrecy::{ExposeSecret, SecretString};
-use tokio::{sync::Mutex, time::Instant};
+
+use crate::redis::ConnectionManager;
 
 #[derive(Debug, Clone)]
 pub struct FlutterwaveSettings {
@@ -15,7 +15,8 @@ pub struct FlutterwaveSettings {
     pub url: String,
     pub secret_key: SecretString,
     pub timeout: Duration,
-    /// How long to remember the list of banks.
+    /// How long the list of banks is fresh. An older one is still used if Flutterwave
+    /// can't be reached.
     pub banks_lifetime: Duration,
 }
 
@@ -36,20 +37,22 @@ enum FlutterwaveError {
     Refused(StatusCode),
 }
 
-/// And when we asked for them.
-type SavedBanks = (Instant, Arc<[Bank]>);
-
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Flutterwave {
     http: Client,
     url: String,
     key: HeaderValue,
-    banks: Arc<Mutex<Option<SavedBanks>>>,
+    /// Where the list of banks is kept, so every copy of the API shares one.
+    redis: ConnectionManager,
+    banks_key: String,
     banks_lifetime: Duration,
 }
 
 impl Flutterwave {
-    pub fn new(settings: &FlutterwaveSettings) -> Result<Self, InvalidFlutterwaveSettings> {
+    pub fn new(
+        settings: &FlutterwaveSettings,
+        redis: ConnectionManager,
+    ) -> Result<Self, InvalidFlutterwaveSettings> {
         let key = settings.secret_key.expose_secret();
         if key.is_empty() {
             return Err(InvalidFlutterwaveSettings::SecretKey);
@@ -64,13 +67,21 @@ impl Flutterwave {
                 .redirect(redirect::Policy::none()) // our key mustn't follow one elsewhere
                 .build()?,
             url: settings.url.trim_end_matches('/').to_owned(),
+            // Sandbox and live have different banks, so each address has its own list.
+            banks_key: crate::redis::private_key("banks", "NG", &settings.url),
             key,
-            banks: Arc::default(),
+            redis,
             banks_lifetime: settings.banks_lifetime,
         })
     }
 
     async fn send(&self, request: RequestBuilder) -> Result<Response, FlutterwaveError> {
         Ok(request.header("authorization", &self.key).send().await?)
+    }
+}
+
+impl std::fmt::Debug for Flutterwave {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Flutterwave")
     }
 }

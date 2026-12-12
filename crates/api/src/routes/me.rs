@@ -1,9 +1,15 @@
 use application::identity::profile::Profiles;
 use axum::{Json, extract::State};
-use serde::Serialize;
+use domain::identity::{Country, Phone};
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{AppState, error::ApiError, signed_in::SignedIn};
+use crate::{
+    AppState,
+    body::JsonBody,
+    error::{ApiError, FieldCode, FieldError},
+    signed_in::SignedIn,
+};
 
 #[derive(Debug, Serialize)]
 pub struct Me {
@@ -30,4 +36,40 @@ pub async fn me(
         country: profile.country,
         phone: profile.phone,
     }))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContactRequest {
+    country: String,
+    phone: String,
+}
+
+/// `PUT /v1/me/profile`
+pub async fn set_contact(
+    signed_in: SignedIn,
+    State(state): State<AppState>,
+    JsonBody(request): JsonBody<ContactRequest>,
+) -> Result<Json<Me>, ApiError> {
+    let country = Country::parse(&request.country)
+        .map_err(|_| FieldError::new("country", FieldCode::Invalid, "Choose a country."));
+    let phone = country.as_ref().ok().map(|country| {
+        Phone::parse(&request.phone, country).map_err(|_| {
+            let message = "Enter a mobile number for that country.";
+            FieldError::new("phone", FieldCode::Invalid, message)
+        })
+    });
+    let (country, phone) = match (country, phone) {
+        (Ok(country), Some(Ok(phone))) => (country, phone),
+        (country, phone) => {
+            let fields = [country.err(), phone.and_then(Result::err)]
+                .into_iter()
+                .flatten();
+            return Err(ApiError::InvalidFields(fields.collect()));
+        }
+    };
+
+    let user = signed_in.0.user;
+    state.profiles.set_contact(user, &country, &phone).await?;
+    me(signed_in, State(state)).await
 }

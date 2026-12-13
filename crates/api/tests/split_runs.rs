@@ -595,3 +595,52 @@ async fn a_rule_keeps_its_history_after_it_is_deleted(pool: PgPool) {
     let (status, _) = obi.call("GET", HISTORY, &rent, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+#[sqlx::test(migrations = false)]
+async fn a_split_leaves_a_notification_and_an_email_to_send(pool: PgPool) {
+    postgres::migrate(&pool).await.expect("migrations");
+    let app = app(pool.clone());
+    let ada = User::new(&app, &pool).await;
+    approve_kyc(&pool).await;
+    wallet_rule(&ada, "Rent", 30_000, 1).await;
+    wallet_rule(&ada, "=Trips", 900_000, 2).await;
+    salary_arrives(&pool).await;
+
+    let (status, inbox) = ada.call("GET", "/v1/notifications", "", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(inbox["unread_count"], 1);
+    let note = &inbox["notifications"][0];
+    assert_eq!(
+        (&note["kind"], &note["title"]),
+        (&json!("salary_split"), &json!("Your salary was split"))
+    );
+    let body = note["body"].as_str().expect("text");
+    assert!(body.starts_with("₦2,500.00 arrived"), "{body}");
+    assert!(body.ends_with("Skipped: =Trips."), "{body}");
+
+    // The email names nothing the user typed.
+    let email: String = sqlx::query_scalar("SELECT email_body FROM notifications")
+        .fetch_one(&pool)
+        .await
+        .expect("one");
+    assert!(
+        email.ends_with("1 rule was skipped.") && !email.contains("Trips"),
+        "{email}"
+    );
+    let jobs: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM river_job WHERE kind = 'send_notification_email'")
+            .fetch_one(&pool)
+            .await
+            .expect("counted");
+    assert_eq!(jobs, 1);
+
+    for _ in 0..2 {
+        let (status, _) = ada.call("POST", "/v1/notifications/read", "", None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+    let (_, inbox) = ada.call("GET", "/v1/notifications", "", None).await;
+    assert_eq!(inbox["unread_count"], 0);
+    let obi = User::new(&app, &pool).await;
+    let (_, theirs) = obi.call("GET", "/v1/notifications", "", None).await;
+    assert_eq!(theirs, json!({ "unread_count": 0, "notifications": [] }));
+}

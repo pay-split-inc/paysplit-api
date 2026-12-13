@@ -8,6 +8,7 @@ use application::{
 use domain::{
     identity::UserId,
     ledger::{AccountId, AccountKind, Entry, Posting, Reference, Side, TransactionKind},
+    notifications::NotificationKind,
     payouts::PayoutId,
     shared::money::Money,
     splitting::StepStatus,
@@ -16,7 +17,9 @@ use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::{
+    jobs::Client,
     ledger,
+    notifications::{Note, naira, notify},
     postgres::{SystemPool, one_at_a_time},
     splitting::runs::settle,
 };
@@ -24,12 +27,14 @@ use crate::{
 #[derive(Debug, Clone)]
 pub struct PostgresPayouts {
     system: SystemPool,
+    /// Adds the job that emails a notification.
+    jobs: Client,
 }
 
 impl PostgresPayouts {
     #[must_use]
-    pub fn new(system: SystemPool) -> Self {
-        Self { system }
+    pub fn new(system: SystemPool, jobs: Client) -> Self {
+        Self { system, jobs }
     }
 
     /// Lock a pending payout, after its owner's other money moves. `None` once it's done.
@@ -37,7 +42,9 @@ impl PostgresPayouts {
         &self,
         payout: PayoutId,
     ) -> Result<Option<(Transaction<'static, Postgres>, Pending)>, Unavailable> {
-        let mut tx = self.system.pool().begin().await.map_err(Unavailable::new)?;
+        let mut tx = riverqueue::database::begin_postgres(self.system.pool())
+            .await
+            .map_err(Unavailable::new)?;
         let user: Option<Uuid> = sqlx::query_scalar("SELECT user_id FROM payouts WHERE id = $1")
             .bind(payout.0)
             .fetch_optional(&mut *tx)
@@ -48,15 +55,16 @@ impl PostgresPayouts {
         };
         one_at_a_time(&mut tx, UserId(user)).await?;
 
-        let row: Option<(Uuid, i16, i64)> = sqlx::query_as(
-            "SELECT run_id, position, amount_kobo FROM payouts
-             WHERE id = $1 AND status = 'pending' FOR UPDATE",
+        let row: Option<(Uuid, i16, i64, String)> = sqlx::query_as(
+            "SELECT p.run_id, p.position, p.amount_kobo, b.name
+             FROM payouts p JOIN beneficiaries b ON b.id = p.beneficiary_id
+             WHERE p.id = $1 AND p.status = 'pending' FOR UPDATE OF p",
         )
         .bind(payout.0)
         .fetch_optional(&mut *tx)
         .await
         .map_err(Unavailable::new)?;
-        let Some((run, position, amount)) = row else {
+        let Some((run, position, amount, beneficiary)) = row else {
             return Ok(None);
         };
         let pending = Pending {
@@ -64,6 +72,7 @@ impl PostgresPayouts {
             run,
             position,
             amount: Money::from_kobo(amount).map_err(Unavailable::new)?,
+            beneficiary,
         };
         Ok(Some((tx, pending)))
     }
@@ -74,6 +83,8 @@ struct Pending {
     run: Uuid,
     position: i16,
     amount: Money,
+    /// What the user calls them.
+    beneficiary: String,
 }
 
 impl Payouts for PostgresPayouts {
@@ -153,6 +164,14 @@ impl Payouts for PostgresPayouts {
         .await
         .map_err(Unavailable::new)?;
         finish_step(&mut tx, &pending, StepStatus::Sent).await?;
+        let amount = naira(pending.amount.kobo());
+        let note = Note {
+            kind: NotificationKind::TransferSent,
+            title: "Transfer arrived".to_owned(),
+            body: format!("{amount} reached {}'s bank.", pending.beneficiary),
+            email_body: format!("{amount} reached your beneficiary's bank."),
+        };
+        notify(&mut tx, &self.jobs, user, note).await?;
         tx.commit().await.map_err(Unavailable::new)
     }
 
@@ -188,6 +207,18 @@ impl Payouts for PostgresPayouts {
         .await
         .map_err(Unavailable::new)?;
         finish_step(&mut tx, &pending, StepStatus::Failed).await?;
+        let amount = naira(pending.amount.kobo());
+        let back = "so it's back in your salary account. You can split it again with Run now.";
+        let note = Note {
+            kind: NotificationKind::TransferFailed,
+            title: "Transfer failed".to_owned(),
+            body: format!(
+                "{amount} to {} couldn't be sent, {back}",
+                pending.beneficiary
+            ),
+            email_body: format!("{amount} to your beneficiary couldn't be sent, {back}"),
+        };
+        notify(&mut tx, &self.jobs, user, note).await?;
         tx.commit().await.map_err(Unavailable::new)
     }
 }

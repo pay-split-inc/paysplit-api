@@ -13,6 +13,7 @@ use application::{
 use domain::{
     identity::UserId,
     ledger::{AccountId, AccountKind, Entry, Posting, Reference, Side, TransactionKind},
+    notifications::NotificationKind,
     salary::{PaymentId, PaymentStatus},
     shared::{amount::Amount, money::Money},
 };
@@ -23,6 +24,7 @@ use uuid::Uuid;
 use crate::{
     jobs::{Client, salary::ConfirmSalaryPayment},
     ledger,
+    notifications::{Note, naira, notify},
     postgres::{AppPool, SystemPool},
     splitting::{self, runs::Started},
 };
@@ -261,7 +263,21 @@ impl SalaryAccounts for PostgresSalary {
         // Shared out at once, so the money is never there unsplit for something else to use.
         let started = Started::Salary(payment);
         let jobs = &self.jobs;
-        splitting::runs::run(&mut tx, jobs, user, started, paid.amount, paid.amount).await?;
+        let split = splitting::runs::run(&mut tx, jobs, user, started, paid.amount, paid.amount);
+        if split.await?.is_none() {
+            let text = format!(
+                "{} arrived in your salary account. No split rule is on, so all of it is still \
+                 there.",
+                naira(paid.amount.kobo())
+            );
+            let note = Note {
+                kind: NotificationKind::SalaryReceived,
+                title: "Your salary arrived".to_owned(),
+                body: text.clone(),
+                email_body: text,
+            };
+            notify(&mut tx, jobs, user, note).await?;
+        }
         tx.commit().await.map_err(Unavailable::new)
     }
 

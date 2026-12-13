@@ -8,6 +8,7 @@ pub mod identity;
 pub mod jobs;
 pub mod ledger;
 pub mod lockout;
+pub mod notifications;
 pub mod otp;
 pub mod payouts;
 pub mod postgres;

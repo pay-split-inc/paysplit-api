@@ -31,6 +31,8 @@ tags:
       as it arrives. Each run keeps a copy of what its rules said at the time.
   - name: transactions
     description: Every movement of your money, from the ledger.
+  - name: notifications
+    description: Alerts about your money, also emailed to you once.
   - name: verification
     description: |
       KYC, for Nigeria: a BVN or NIN, then a selfie. Money can't move until it's approved.
@@ -1132,6 +1134,42 @@ paths:
         "422": { $ref: "#/components/responses/InvalidFields" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/notifications:
+    get:
+      operationId: listNotifications
+      tags: [notifications]
+      summary: Your notifications
+      description: |
+        The latest 30, newest first, and how many you haven't read. You get one when a
+        salary arrives or is split, when Run now finishes, and when a transfer arrives or
+        fails. Each is also emailed to you once; emails never repeat names you typed, only
+        amounts.
+      security: [{ accessToken: [] }]
+      responses:
+        "200":
+          description: Your notifications.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Notifications" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/notifications/read:
+    post:
+      operationId: readNotifications
+      tags: [notifications]
+      summary: Mark them all read
+      description: |
+        Marks every unread notification read. Doing it again changes nothing.
+      security: [{ accessToken: [] }]
+      responses:
+        "204":
+          description: Done.
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/verification:
     get:
       operationId: getVerification
@@ -1949,6 +1987,28 @@ components:
               status:
                 type: string
                 enum: [allocated, pending, sent, failed, insufficient_funds, too_small]
+    Notifications:
+      type: object
+      additionalProperties: false
+      required: [unread_count, notifications]
+      properties:
+        unread_count: { type: integer, minimum: 0 }
+        notifications:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, kind, title, body, link, read_at, created_at]
+            properties:
+              id: { type: string, format: uuid }
+              kind:
+                type: string
+                enum: [salary_received, salary_split, split_run, transfer_sent, transfer_failed]
+              title: { type: string }
+              body: { type: string }
+              link: { type: string, description: "Where in the app to see more, such as /transactions." }
+              read_at: { type: [string, "null"], format: date-time }
+              created_at: { type: string, format: date-time }
     Contact:
       type: object
       additionalProperties: false

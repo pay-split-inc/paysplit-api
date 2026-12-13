@@ -317,3 +317,63 @@ async fn the_money_history_lists_each_movement(pool: PgPool) {
     let (_, body) = obi.call("GET", "/v1/transactions", "", None).await;
     assert_eq!(body, json!({ "transactions": [] }));
 }
+
+#[sqlx::test(migrations = false)]
+async fn a_statement_downloads_as_csv(pool: PgPool) {
+    postgres::migrate(&pool).await.expect("migrations");
+    let app = app(pool.clone());
+    let ada = User::new(&app, &pool).await;
+    approve_kyc(&pool).await;
+    wallet_rule(&ada, "=Rent, House", 30_000, 1).await;
+    salary_arrives(&pool).await;
+
+    let response = ada.get_raw("/v1/transactions/export").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let headers = response.headers().clone();
+    assert_eq!(headers["content-type"], "text/csv; charset=utf-8");
+    assert_eq!(
+        headers["content-disposition"],
+        "attachment; filename=\"paysplit-statement-start-to-today.csv\""
+    );
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    let text = String::from_utf8(body.to_vec()).expect("UTF-8");
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0], "date,type,description,amount_ngn,transaction_id");
+    let mut rows: Vec<Vec<&str>> = lines[1..]
+        .iter()
+        .map(|line| line.splitn(4, ',').take(3).collect())
+        .collect();
+    rows.sort();
+    assert_eq!(rows.len(), 2);
+    assert!(
+        rows.iter()
+            .any(|row| row[1] == "salary_received" && row[2] == "Salary received")
+    );
+    // A name with a comma is quoted. It's inside the description, so it can't start a
+    // formula.
+    assert!(
+        text.contains(",wallet_allocation,\"To =Rent, House\",300.00,"),
+        "{text}"
+    );
+
+    // Days before anything happened: just the heading.
+    let empty = ada
+        .get_raw("/v1/transactions/export?from=2020-01-01&to=2020-01-31")
+        .await;
+    let body = axum::body::to_bytes(empty.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    assert_eq!(
+        &body[..],
+        b"date,type,description,amount_ngn,transaction_id\r\n"
+    );
+
+    for bad in ["?from=2026-12-31&to=2026-12-01", "?from=today", "?limit=5"] {
+        let response = ada.get_raw(&format!("/v1/transactions/export{bad}")).await;
+        let (status, body) = common::read(response).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+        common::check_response("get", "/v1/transactions/export", status, &body);
+    }
+}

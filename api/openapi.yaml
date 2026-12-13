@@ -960,6 +960,46 @@ paths:
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/transactions/export:
+    get:
+      operationId: exportTransactions
+      tags: [transactions]
+      summary: Download a statement as CSV
+      description: |
+        Every movement of your money between two dates, oldest first, as a CSV file to open
+        in a spreadsheet. Dates are days in Nigeria (West Africa Time), and both ends are
+        included. Leave out `from` to start at the beginning, and `to` to end today.
+
+        Columns: `date` (WAT), `type` (as `kind` in the transactions list), `description`,
+        `amount_ngn` (such as `2500.00`), `transaction_id`. A name that a spreadsheet could
+        run as a formula is prefixed with `'`.
+      security: [{ accessToken: [] }]
+      parameters:
+        - name: from
+          in: query
+          required: false
+          description: The first day, such as `2026-12-01`.
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          required: false
+          description: The last day, such as `2026-12-31`. Not before `from`.
+          schema: { type: string, format: date }
+      responses:
+        "200":
+          description: The statement, as a file to save.
+          headers:
+            Content-Disposition:
+              description: '`attachment; filename="paysplit-statement-<from>-to-<to>.csv"`'
+              schema: { type: string }
+          content:
+            text/csv:
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "422": { $ref: "#/components/responses/InvalidFields" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/verification:
     get:
       operationId: getVerification

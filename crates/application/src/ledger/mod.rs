@@ -35,4 +35,13 @@ pub trait Movements: Send + Sync {
         &self,
         user: domain::identity::UserId,
     ) -> impl Future<Output = Result<Vec<Movement>, Unavailable>> + Send;
+
+    /// All of them on these days in Nigeria, both included, oldest first. `None`: no limit
+    /// on that side.
+    fn statement(
+        &self,
+        user: domain::identity::UserId,
+        from: Option<time::Date>,
+        to: Option<time::Date>,
+    ) -> impl Future<Output = Result<Vec<Movement>, Unavailable>> + Send;
 }

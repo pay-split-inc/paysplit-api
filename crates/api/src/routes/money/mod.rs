@@ -91,5 +91,10 @@ pub(super) fn routes() -> Vec<Route> {
             path: "/v1/transactions",
             handler: get(transactions::list),
         },
+        Route {
+            method: "get",
+            path: "/v1/transactions/export",
+            handler: get(transactions::export),
+        },
     ]
 }

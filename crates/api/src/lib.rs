@@ -29,7 +29,7 @@ use infrastructure::{
     redis::ConnectionManager,
     refresh::RedisRefreshTokens,
     salary::PostgresSalary,
-    splitting::PostgresRules,
+    splitting::{PostgresRules, PostgresSplitHistory},
     verification::{IdCipher, PostgresVerifications},
 };
 
@@ -62,6 +62,7 @@ pub struct AppState {
     pub wallets: PostgresWallets,
     pub beneficiaries: PostgresBeneficiaries,
     pub rules: PostgresRules,
+    pub split_runs: PostgresSplitHistory,
     pub verifications: PostgresVerifications,
     pub dojah: Dojah,
     pub kyc: KycSettings,
@@ -113,6 +114,7 @@ impl AppState {
             wallets: PostgresWallets::new(db.clone(), system.clone(), config.max_wallets),
             beneficiaries: PostgresBeneficiaries::new(db.clone(), config.max_beneficiaries),
             rules: PostgresRules(db.clone()),
+            split_runs: PostgresSplitHistory(db.clone()),
             verifications: PostgresVerifications::new(
                 db.clone(),
                 system.clone(),

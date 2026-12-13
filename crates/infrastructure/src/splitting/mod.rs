@@ -1,5 +1,6 @@
 //! Storage for split rules, and carrying out splits.
 
+mod history;
 mod rules;
 pub(crate) mod runs;
 
@@ -9,6 +10,7 @@ use domain::{
     shared::amount::Amount,
     splitting::{Allocation, Destination, Percentage},
 };
+pub use history::PostgresSplitHistory;
 pub use rules::PostgresRules;
 use sqlx::PgConnection;
 use uuid::Uuid;

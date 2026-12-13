@@ -168,6 +168,7 @@ impl SalaryAccounts for PostgresSalary {
             amount: None,
             created_at,
         };
+
         Ok((payment, reference))
     }
 
@@ -306,6 +307,7 @@ async fn salary_posting(
     .fetch_all(db)
     .await
     .map_err(Unavailable::new)?;
+
     let account = |kind: &str| {
         let found = ours.iter().find(|(_, found)| found == kind);
         found.map(|(id, _)| AccountId(*id))

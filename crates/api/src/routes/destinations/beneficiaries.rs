@@ -127,7 +127,7 @@ pub async fn update(
         }
         None => None,
     };
-    
+
     let updated = all.update(user, id, &details, account.as_ref()).await?;
     Ok(Json(updated.into()))
 }

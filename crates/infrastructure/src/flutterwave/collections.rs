@@ -200,12 +200,16 @@ fn kobo(naira: &Number) -> Option<Money> {
     let text = naira.to_string();
     let (whole, fraction) = text.split_once('.').unwrap_or((&text, ""));
     let fraction = fraction.trim_end_matches('0');
+
     let digits = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
+
     if whole.is_empty() || !digits(whole) || !digits(fraction) || fraction.len() > 2 {
         return None;
     }
+
     let whole: i64 = whole.parse().ok()?;
     let fraction: i64 = format!("{fraction:0<2}").parse().ok()?;
+    
     Money::from_kobo(whole.checked_mul(100)?.checked_add(fraction)?).ok()
 }
 

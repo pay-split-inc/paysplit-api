@@ -24,6 +24,26 @@ pub async fn open_account(
         .map_err(Unavailable::new)
 }
 
+/// The user's one account of this kind, opened if they have none yet. Not for wallets,
+/// which a user can have many of. Call `one_at_a_time` first, or two may be opened.
+pub async fn own_account(
+    db: &mut PgConnection,
+    user: UserId,
+    kind: AccountKind,
+) -> Result<AccountId, Unavailable> {
+    let found: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM ledger_accounts WHERE user_id = $1 AND kind = $2")
+            .bind(user.0)
+            .bind(kind.as_str())
+            .fetch_optional(&mut *db)
+            .await
+            .map_err(Unavailable::new)?;
+    match found {
+        Some(id) => Ok(AccountId(id)),
+        None => open_account(db, user, kind).await,
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum CloseError {
     #[error("the account has money in it")]

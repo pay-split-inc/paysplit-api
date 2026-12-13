@@ -3,16 +3,14 @@ use application::{
     splitting::rules::{Rule, RuleDetails, RuleError, Rules},
 };
 use domain::{
-    destinations::{BeneficiaryId, WalletId},
     identity::UserId,
-    shared::amount::Amount,
-    splitting::{Allocation, Destination, Percentage, Priority, RuleId, RuleName, RuleStatus},
+    splitting::{Allocation, Destination, Priority, RuleId, RuleName, RuleStatus},
 };
 use sqlx::PgConnection;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::columns;
+use super::{allocation, columns, destination};
 use crate::postgres::{AppPool, one_at_a_time};
 
 #[derive(Debug, Clone)]
@@ -170,11 +168,6 @@ fn amounts(allocation: Allocation) -> (Option<i64>, Option<i32>) {
     }
 }
 
-/// Postgres doesn't allow it, so this shouldn't happen.
-#[derive(Debug, thiserror::Error)]
-#[error("a saved rule has no destination or amount, or two")]
-struct BrokenRule;
-
 #[derive(sqlx::FromRow)]
 struct Row {
     id: Uuid,
@@ -192,22 +185,8 @@ struct Row {
 
 impl Row {
     fn rule(self) -> Result<Rule, Unavailable> {
-        let broken = || Unavailable::new(BrokenRule);
-        let destination = match (self.wallet_id, self.beneficiary_id) {
-            (Some(id), None) => Destination::Wallet(WalletId(id)),
-            (None, Some(id)) => Destination::Beneficiary(BeneficiaryId(id)),
-            _ => return Err(broken()),
-        };
-        let allocation = match (self.fixed_kobo, self.basis_points) {
-            (Some(kobo), None) => {
-                Allocation::Fixed(Amount::from_kobo(kobo).map_err(Unavailable::new)?)
-            }
-            (None, Some(points)) => {
-                let share = Percentage::from_basis_points(points.into());
-                Allocation::Percentage(share.map_err(Unavailable::new)?)
-            }
-            _ => return Err(broken()),
-        };
+        let destination = destination(self.wallet_id, self.beneficiary_id)?;
+        let allocation = allocation(self.fixed_kobo, self.basis_points)?;
         Ok(Rule {
             id: RuleId(self.id),
             details: RuleDetails {
@@ -269,10 +248,15 @@ mod tests {
     use domain::destinations::{WalletCategory, WalletName};
     use sqlx::PgPool;
 
+    use domain::{
+        destinations::{BeneficiaryId, WalletId},
+        shared::amount::Amount,
+        splitting::Percentage,
+    };
+
     use super::{
-        Allocation, Amount, AppPool, BeneficiaryId, Destination, Percentage, PostgresRules,
-        Priority, RuleDetails, RuleError, RuleId, RuleName, RuleStatus, Rules, UserId, Uuid,
-        WalletId, one_at_a_time,
+        Allocation, AppPool, Destination, PostgresRules, Priority, RuleDetails, RuleError, RuleId,
+        RuleName, RuleStatus, Rules, UserId, Uuid, one_at_a_time,
     };
     use crate::{
         destinations::{PostgresBeneficiaries, PostgresWallets},

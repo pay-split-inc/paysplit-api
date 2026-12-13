@@ -1,5 +1,5 @@
 use application::salary::{
-    SalaryAccount, SalaryAccountError, SalaryAccounts, SalaryPayment, open_salary_account,
+    PayDay, SalaryAccount, SalaryAccountError, SalaryAccounts, SalaryPayment, open_salary_account,
     start_test_payment,
 };
 use axum::{Json, extract::State, http::StatusCode};
@@ -8,7 +8,7 @@ use domain::{
     verification::IdNumber,
 };
 use serde::{Deserialize, Serialize};
-use time::OffsetDateTime;
+use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
 
 use crate::{
@@ -26,6 +26,35 @@ pub struct SalaryAccountBody {
     balance_kobo: i64,
     #[serde(with = "time::serde::rfc3339")]
     created_at: OffsetDateTime,
+    expected_pay_day: Option<u8>,
+    /// `2026-12-25`.
+    next_pay_date: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PayDayRequest {
+    day: Option<i64>,
+}
+
+/// West Africa Time, which doesn't change in summer.
+const LAGOS: UtcOffset = match UtcOffset::from_hms(1, 0, 0) {
+    Ok(offset) => offset,
+    Err(_) => UtcOffset::UTC,
+};
+
+/// `PUT /v1/salary-account/pay-day`
+pub async fn set_pay_day(
+    SignedIn(identity): SignedIn,
+    State(state): State<AppState>,
+    JsonBody(request): JsonBody<PayDayRequest>,
+) -> Result<Json<SalaryAccountBody>, ApiError> {
+    let day = request.day.map(PayDay::parse).transpose().map_err(|_| {
+        let message = "Choose a day from 1 to 31.";
+        ApiError::InvalidFields(vec![FieldError::new("day", FieldCode::Invalid, message)])
+    })?;
+    let saved = state.salary.set_pay_day(identity.user, day).await?;
+    Ok(Json(saved.ok_or(ApiError::NotFound)?.into()))
 }
 
 // No `Debug`: it may hold a BVN.
@@ -152,6 +181,11 @@ impl From<SalaryAccount> for SalaryAccountBody {
             bank_name: account.bank_name,
             balance_kobo: account.balance.kobo(),
             created_at: account.created_at,
+            expected_pay_day: account.expected_pay_day.map(PayDay::get),
+            next_pay_date: account.expected_pay_day.map(|day| {
+                let today = OffsetDateTime::now_utc().to_offset(LAGOS).date();
+                day.next(today).to_string()
+            }),
         }
     }
 }

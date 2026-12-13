@@ -10,6 +10,14 @@ use axum::routing::{delete, get, post, put};
 use super::Route;
 
 pub(super) fn routes() -> Vec<Route> {
+    [salary(), split_rules(), split_runs(), transactions()]
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+/// The salary account, and money paid into it.
+fn salary() -> Vec<Route> {
     vec![
         Route {
             method: "get",
@@ -22,6 +30,11 @@ pub(super) fn routes() -> Vec<Route> {
             handler: post(salary::open),
         },
         Route {
+            method: "put",
+            path: "/v1/salary-account/pay-day",
+            handler: put(salary::set_pay_day),
+        },
+        Route {
             method: "get",
             path: "/v1/salary-payments",
             handler: get(salary::payments),
@@ -31,6 +44,12 @@ pub(super) fn routes() -> Vec<Route> {
             path: "/v1/salary-payments/test",
             handler: post(salary::test_payment),
         },
+    ]
+}
+
+/// Rules for sharing out a salary.
+fn split_rules() -> Vec<Route> {
+    vec![
         Route {
             method: "post",
             path: "/v1/split-rules",
@@ -68,6 +87,17 @@ pub(super) fn routes() -> Vec<Route> {
         },
         Route {
             method: "get",
+            path: "/v1/split-rules/{id}/history",
+            handler: get(split_runs::rule_history),
+        },
+    ]
+}
+
+/// Splits that were carried out, and Run now.
+fn split_runs() -> Vec<Route> {
+    vec![
+        Route {
+            method: "get",
             path: "/v1/split-runs",
             handler: get(split_runs::list),
         },
@@ -86,6 +116,12 @@ pub(super) fn routes() -> Vec<Route> {
             path: "/v1/split-runs/{id}",
             handler: get(split_runs::find),
         },
+    ]
+}
+
+/// The money's history.
+fn transactions() -> Vec<Route> {
+    vec![
         Route {
             method: "get",
             path: "/v1/transactions",
@@ -100,6 +136,11 @@ pub(super) fn routes() -> Vec<Route> {
             method: "get",
             path: "/v1/transactions/{id}",
             handler: get(transactions::find),
+        },
+        Route {
+            method: "get",
+            path: "/v1/cash-flow",
+            handler: get(transactions::cash_flow),
         },
     ]
 }

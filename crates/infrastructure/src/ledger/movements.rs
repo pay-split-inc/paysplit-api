@@ -2,7 +2,7 @@
 
 use application::{
     Unavailable,
-    ledger::{Movement, MovementDetail, Movements},
+    ledger::{DayFlow, Movement, MovementDetail, Movements},
 };
 use domain::{
     identity::UserId,
@@ -38,7 +38,47 @@ type DetailRow = (
     Option<String>,
 );
 
+type DayRow = (Date, i64, i64, i64);
+
 impl Movements for PostgresMovements {
+    async fn daily(&self, user: UserId, from: Date, to: Date) -> Result<Vec<DayFlow>, Unavailable> {
+        let mut tx = self.0.begin(user).await.map_err(Unavailable::new)?;
+        // Each of these credits one of the user's accounts with the whole amount.
+        let rows: Vec<DayRow> = sqlx::query_as(
+            "SELECT (t.created_at AT TIME ZONE 'Africa/Lagos')::date AS day,
+                    coalesce(sum(e.amount_kobo) FILTER (WHERE t.kind = 'salary_received'), 0)::bigint,
+                    coalesce(sum(e.amount_kobo) FILTER (WHERE t.kind = 'wallet_allocation'), 0)::bigint,
+                    coalesce(sum(e.amount_kobo) FILTER (WHERE t.kind = 'payout_started'), 0)::bigint
+             FROM ledger_transactions t
+             JOIN ledger_entries e ON e.transaction_id = t.id AND e.side = 'credit'
+             JOIN ledger_accounts a ON a.id = e.account_id AND a.user_id = t.user_id
+             WHERE t.user_id = $1
+               AND t.kind IN ('salary_received', 'wallet_allocation', 'payout_started')
+               AND t.created_at >= $2::date AT TIME ZONE 'Africa/Lagos'
+               AND t.created_at < ($3::date + 1) AT TIME ZONE 'Africa/Lagos'
+             GROUP BY day
+             ORDER BY day",
+        )
+        .bind(user.0)
+        .bind(from)
+        .bind(to)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(Unavailable::new)?;
+
+        let money = |kobo| Money::from_kobo(kobo).map_err(Unavailable::new);
+        rows.into_iter()
+            .map(|(day, received, wallets, beneficiaries)| {
+                Ok(DayFlow {
+                    day,
+                    received: money(received)?,
+                    to_wallets: money(wallets)?,
+                    to_beneficiaries: money(beneficiaries)?,
+                })
+            })
+            .collect()
+    }
+
     async fn list(&self, user: UserId) -> Result<Vec<Movement>, Unavailable> {
         self.read(user, None, None, Some(RECENT), None).await
     }

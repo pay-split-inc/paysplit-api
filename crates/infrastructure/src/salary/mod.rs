@@ -6,8 +6,8 @@ use std::time::Duration;
 use application::{
     Unavailable,
     salary::{
-        AccountHolder, CollectionAccount, Paid, SalaryAccount, SalaryAccounts, SalaryPayment,
-        Waiting,
+        AccountHolder, CollectionAccount, Paid, PayDay, SalaryAccount, SalaryAccounts,
+        SalaryPayment, Waiting,
     },
 };
 use domain::{
@@ -57,14 +57,14 @@ impl PostgresSalary {
     }
 }
 
-type AccountRow = (String, String, i64, OffsetDateTime);
+type AccountRow = (String, String, i64, OffsetDateTime, Option<i16>);
 type PaymentRow = (Uuid, String, i64, Option<i64>, OffsetDateTime);
 
 impl SalaryAccounts for PostgresSalary {
     async fn find(&self, user: UserId) -> Result<Option<SalaryAccount>, Unavailable> {
         let mut tx = self.app.begin(user).await.map_err(Unavailable::new)?;
         let row: Option<AccountRow> = sqlx::query_as(
-            "SELECT s.account_number, s.bank_name, b.balance_kobo, s.created_at
+            "SELECT s.account_number, s.bank_name, b.balance_kobo, s.created_at, s.expected_pay_day
              FROM salary_accounts s JOIN ledger_balances b ON b.account_id = s.ledger_account_id
              WHERE s.user_id = $1",
         )
@@ -73,15 +73,35 @@ impl SalaryAccounts for PostgresSalary {
         .await
         .map_err(Unavailable::new)?;
 
-        row.map(|(account_number, bank_name, balance, created_at)| {
-            Ok(SalaryAccount {
-                account_number,
-                bank_name,
-                balance: Money::from_kobo(balance).map_err(Unavailable::new)?,
-                created_at,
-            })
-        })
+        row.map(
+            |(account_number, bank_name, balance, created_at, pay_day)| {
+                let pay_day = pay_day.map(|day| PayDay::parse(day.into())).transpose();
+                Ok(SalaryAccount {
+                    account_number,
+                    bank_name,
+                    balance: Money::from_kobo(balance).map_err(Unavailable::new)?,
+                    created_at,
+                    expected_pay_day: pay_day.map_err(Unavailable::new)?,
+                })
+            },
+        )
         .transpose()
+    }
+
+    async fn set_pay_day(
+        &self,
+        user: UserId,
+        day: Option<PayDay>,
+    ) -> Result<Option<SalaryAccount>, Unavailable> {
+        let mut tx = self.app.begin(user).await.map_err(Unavailable::new)?;
+        sqlx::query("UPDATE salary_accounts SET expected_pay_day = $2 WHERE user_id = $1")
+            .bind(user.0)
+            .bind(day.map(|day| i16::from(day.get())))
+            .execute(&mut *tx)
+            .await
+            .map_err(Unavailable::new)?;
+        tx.commit().await.map_err(Unavailable::new)?;
+        self.find(user).await
     }
 
     async fn holder(&self, user: UserId) -> Result<AccountHolder, Unavailable> {

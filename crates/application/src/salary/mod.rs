@@ -17,6 +17,49 @@ pub struct SalaryAccount {
     pub bank_name: String,
     pub balance: Money,
     pub created_at: OffsetDateTime,
+    pub expected_pay_day: Option<PayDay>,
+}
+
+/// The day of the month a salary is expected: 1 to 31.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PayDay(u8);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("a pay day is from 1 to 31")]
+pub struct InvalidPayDay;
+
+impl PayDay {
+    pub fn parse(day: i64) -> Result<Self, InvalidPayDay> {
+        match u8::try_from(day) {
+            Ok(day @ 1..=31) => Ok(Self(day)),
+            _ => Err(InvalidPayDay),
+        }
+    }
+
+    #[must_use]
+    pub fn get(self) -> u8 {
+        self.0
+    }
+
+    /// The next time it comes, from `today` on. In a short month the 31st is its last day.
+    #[must_use]
+    pub fn next(self, today: time::Date) -> time::Date {
+        let in_month = |year: i32, month: time::Month| {
+            let day = self.0.min(month.length(year));
+            time::Date::from_calendar_date(year, month, day).unwrap_or(today)
+        };
+        let this_month = in_month(today.year(), today.month());
+        if this_month >= today {
+            return this_month;
+        }
+        let next = today.month().next();
+        let year = if next == time::Month::January {
+            today.year() + 1
+        } else {
+            today.year()
+        };
+        in_month(year, next)
+    }
 }
 
 /// An account number at the provider that takes payments.
@@ -106,6 +149,13 @@ pub trait SalaryAccounts: Send + Sync {
         &self,
         user: UserId,
     ) -> impl Future<Output = Result<AccountHolder, Unavailable>> + Send;
+
+    /// `None`: they have no salary account.
+    fn set_pay_day(
+        &self,
+        user: UserId,
+        day: Option<PayDay>,
+    ) -> impl Future<Output = Result<Option<SalaryAccount>, Unavailable>> + Send;
 
     /// Keeps the first one if two are saved at once.
     fn save(
@@ -240,4 +290,52 @@ pub async fn confirm_payment(
         PaymentCheck::NotYet => return Ok(Confirmation::NotYet),
     }
     Ok(Confirmation::Done)
+}
+
+#[cfg(test)]
+mod tests {
+    use time::{Date, Month};
+
+    use super::PayDay;
+
+    fn day(year: i32, month: Month, day: u8) -> Date {
+        Date::from_calendar_date(year, month, day).expect("a date")
+    }
+
+    #[test]
+    fn the_next_pay_day_is_this_month_or_the_next() {
+        let pay = PayDay::parse(25).expect("valid");
+        assert_eq!(
+            pay.next(day(2026, Month::December, 13)),
+            day(2026, Month::December, 25)
+        );
+        assert_eq!(
+            pay.next(day(2026, Month::December, 25)),
+            day(2026, Month::December, 25)
+        );
+        assert_eq!(
+            pay.next(day(2026, Month::December, 26)),
+            day(2027, Month::January, 25)
+        );
+    }
+
+    #[test]
+    fn a_late_pay_day_falls_on_the_last_day_of_a_short_month() {
+        let pay = PayDay::parse(31).expect("valid");
+        assert_eq!(
+            pay.next(day(2027, Month::February, 1)),
+            day(2027, Month::February, 28)
+        );
+        assert_eq!(
+            pay.next(day(2028, Month::February, 1)),
+            day(2028, Month::February, 29)
+        );
+        assert_eq!(
+            pay.next(day(2026, Month::April, 30)),
+            day(2026, Month::April, 30)
+        );
+        for bad in [0, 32, -1] {
+            assert!(PayDay::parse(bad).is_err());
+        }
+    }
 }

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use application::salary::{CollectionAccount, Paid, SalaryAccounts};
 use axum::http::StatusCode;
-use common::{User, app};
+use common::{User, app, check_request};
 use domain::{
     identity::UserId,
     shared::{amount::Amount, money::Money},
@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 const ALL: &str = "/v1/split-runs";
 const ONE: &str = "/v1/split-runs/{id}";
+const PREVIEW: &str = "/v1/split-runs/preview";
 
 async fn created(user: &User, path: &str, body: &Value) -> String {
     let (status, body) = user.call("POST", path, "", Some(body)).await;
@@ -27,18 +28,20 @@ async fn created(user: &User, path: &str, body: &Value) -> String {
     body["id"].as_str().expect("text").to_owned()
 }
 
-/// An active rule taking a fixed amount into a new wallet.
-async fn wallet_rule(user: &User, name: &str, kobo: i64, priority: i64) {
-    let wallet = created(
-        user,
-        "/v1/wallets",
-        &json!({ "name": name, "category": "rent" }),
-    )
-    .await;
+/// An active rule taking a fixed amount into a new wallet. Its id.
+async fn wallet_rule(user: &User, name: &str, kobo: i64, priority: i64) -> String {
+    let allocation = json!({ "method": "fixed", "amount_kobo": kobo });
+    allocated_rule(user, name, allocation, priority).await
+}
+
+/// An active rule sending `allocation` into a new wallet. Its id.
+async fn allocated_rule(user: &User, name: &str, allocation: Value, priority: i64) -> String {
+    let wallet = json!({ "name": name, "category": "rent" });
+    let wallet = created(user, "/v1/wallets", &wallet).await;
     let rule = json!({
         "name": name,
         "destination": { "type": "wallet", "id": wallet },
-        "allocation": { "method": "fixed", "amount_kobo": kobo },
+        "allocation": allocation,
         "priority": priority,
     });
     let rule = created(user, "/v1/split-rules", &rule).await;
@@ -46,6 +49,7 @@ async fn wallet_rule(user: &User, name: &str, kobo: i64, priority: i64) {
         .call("POST", "/v1/split-rules/{id}/activate", &rule, None)
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    rule
 }
 
 /// ₦2,500 arrives in the only user's salary account, as the payment checker would save it.
@@ -81,19 +85,35 @@ async fn salary_arrives(pool: &PgPool) {
     store.receive(payment.id, &paid).await.expect("received");
 }
 
-#[sqlx::test(migrations = false)]
-async fn a_salary_split_shows_in_the_history_step_by_step(pool: PgPool) {
-    postgres::migrate(&pool).await.expect("migrations");
-    let app = app(pool.clone());
-    let ada = User::new(&app, &pool).await;
+async fn approve_kyc(pool: &PgPool) {
     sqlx::query(
         "INSERT INTO identity_verifications
             (user_id, status, id_type, id_number, id_last4, approved_at)
          SELECT id, 'approved', 'bvn', '\\x00', '2222', now() FROM users",
     )
-    .execute(&pool)
+    .execute(pool)
     .await
     .expect("approved");
+}
+
+fn amounts(steps: &Value) -> Vec<(Value, Value, Value)> {
+    let steps = steps.as_array().expect("steps").iter();
+    let step = |step: &Value| {
+        (
+            step["rule_name"].clone(),
+            step["status"].clone(),
+            step["amount_kobo"].clone(),
+        )
+    };
+    steps.map(step).collect()
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_salary_split_shows_in_the_history_step_by_step(pool: PgPool) {
+    postgres::migrate(&pool).await.expect("migrations");
+    let app = app(pool.clone());
+    let ada = User::new(&app, &pool).await;
+    approve_kyc(&pool).await;
 
     let (status, body) = ada.call("GET", ALL, "", None).await;
     assert_eq!(
@@ -170,4 +190,84 @@ async fn a_salary_split_shows_in_the_history_step_by_step(pool: PgPool) {
         .call("GET", ONE, &Uuid::new_v4().to_string(), None)
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrations = false)]
+async fn run_now_splits_what_is_left_only_as_previewed(pool: PgPool) {
+    postgres::migrate(&pool).await.expect("migrations");
+    let app = app(pool.clone());
+    let ada = User::new(&app, &pool).await;
+    approve_kyc(&pool).await;
+
+    let (status, body) = ada.call("GET", PREVIEW, "", None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["error"]["code"], "salary_account_first");
+
+    let rent = wallet_rule(&ada, "Rent", 30_000, 1).await;
+    let tenth = json!({ "method": "percentage", "basis_points": 1_000 });
+    let savings = allocated_rule(&ada, "Savings", tenth, 2).await;
+    // ₦2,500: ₦300 to rent and ₦250 to savings at once; ₦1,950 stays.
+    salary_arrives(&pool).await;
+
+    let (status, preview) = ada.call("GET", PREVIEW, "", None).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(
+        (&preview["available_kobo"], &preview["remainder_kobo"]),
+        (&json!(195_000), &json!(145_500))
+    );
+    assert_eq!(
+        amounts(&preview["steps"]),
+        [
+            (json!("Rent"), json!("allocated"), json!(30_000)),
+            (json!("Savings"), json!("allocated"), json!(19_500)),
+        ]
+    );
+    // Previewing moved nothing.
+    let (_, again) = ada.call("GET", PREVIEW, "", None).await;
+    assert_eq!(again, preview);
+
+    for bad in [
+        json!({ "expected_available_kobo": 0 }),
+        json!({ "expected_available_kobo": -5 }),
+    ] {
+        let (status, _) = ada.call("POST", ALL, "", Some(&bad)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let stale = json!({ "expected_available_kobo": 195_001 });
+    let (status, body) = ada.call("POST", ALL, "", Some(&stale)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["error"]["code"], "balance_changed");
+
+    let agreed = json!({ "expected_available_kobo": 195_000 });
+    check_request("post", ALL, &agreed);
+    let (status, done) = ada.call("POST", ALL, "", Some(&agreed)).await;
+    assert_eq!(status, StatusCode::CREATED, "{done}");
+    assert_eq!(
+        (
+            &done["run"]["trigger"],
+            &done["run"]["status"],
+            &done["run"]["remainder_kobo"]
+        ),
+        (&json!("manual"), &json!("successful"), &json!(145_500))
+    );
+    assert_eq!(amounts(&done["steps"]), amounts(&preview["steps"]));
+
+    // The same preview again would split the same money twice, so it's refused.
+    let (status, body) = ada.call("POST", ALL, "", Some(&agreed)).await;
+    assert_eq!(
+        (status, &body["error"]["code"]),
+        (StatusCode::CONFLICT, &json!("balance_changed"))
+    );
+    let (_, list) = ada.call("GET", ALL, "", None).await;
+    assert_eq!(list["split_runs"].as_array().expect("runs").len(), 2);
+
+    for rule in [rent, savings] {
+        ada.call("POST", "/v1/split-rules/{id}/pause", &rule, None)
+            .await;
+    }
+    let (status, body) = ada.call("GET", PREVIEW, "", None).await;
+    assert_eq!(
+        (status, &body["error"]["code"]),
+        (StatusCode::CONFLICT, &json!("no_active_rules"))
+    );
 }

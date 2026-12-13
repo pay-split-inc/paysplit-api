@@ -840,6 +840,73 @@ paths:
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      operationId: runSplitNow
+      tags: [split runs]
+      summary: Split what's in your salary account now
+      description: |
+        "Run now". Splits what's in your salary account by your active rules, exactly as
+        the preview showed: percentages are of that amount. Send the `available_kobo` from
+        the preview; if the balance has changed since, nothing moves and the answer is
+        `409 balance_changed`, so you never split an amount you didn't see. Money already
+        split never comes back to the salary account except from a failed transfer, so the
+        same money can't be split twice.
+      security: [{ accessToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RunSplitNow" }
+            example:
+              expected_available_kobo: 22000000
+      responses:
+        "201":
+          description: Split. Transfers to beneficiaries are on their way.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SplitRunDetail" }
+        "400": { $ref: "#/components/responses/InvalidBody" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "409":
+          description: |
+            Nothing was split. Codes: `salary_account_first`, `nothing_to_split` (the salary
+            account is empty), `no_active_rules`, or `balance_changed` (look at the preview
+            again).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/InvalidFields" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/split-runs/preview:
+    get:
+      operationId: previewSplitNow
+      tags: [split runs]
+      summary: What "Run now" would do
+      description: |
+        Your active rules applied to what's in your salary account now. Nothing moves. Each
+        step's `status` is what it would become: `allocated` for a wallet, `pending` for a
+        transfer to a beneficiary, or skipped as `insufficient_funds` or `too_small`.
+      security: [{ accessToken: [] }]
+      responses:
+        "200":
+          description: The plan.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SplitPreview" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "409":
+          description: |
+            Nothing to preview. Codes: `salary_account_first`, `nothing_to_split`, or
+            `no_active_rules`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/split-runs/{id}:
     parameters:
       - name: id
@@ -1523,6 +1590,28 @@ components:
             `allocated`: in the wallet. `pending`: on its way to the beneficiary. `sent`: the
             beneficiary's bank has it. `failed`: the transfer failed and the money went back
             to your salary account. `insufficient_funds` and `too_small`: skipped.
+    SplitPreview:
+      type: object
+      additionalProperties: false
+      required: [available_kobo, remainder_kobo, steps]
+      properties:
+        available_kobo:
+          type: integer
+          minimum: 1
+          description: What's in your salary account. Send it back to run the split.
+        remainder_kobo: { type: integer, minimum: 0, description: What would stay. }
+        steps:
+          type: array
+          items: { $ref: "#/components/schemas/SplitStep" }
+    RunSplitNow:
+      type: object
+      additionalProperties: false
+      required: [expected_available_kobo]
+      properties:
+        expected_available_kobo:
+          type: integer
+          minimum: 1
+          description: The `available_kobo` from the preview you agreed to.
     SplitRunDetail:
       type: object
       additionalProperties: false
@@ -1649,6 +1738,9 @@ components:
                 - verification_finished
                 - kyc_required
                 - salary_account_first
+                - nothing_to_split
+                - no_active_rules
+                - balance_changed
                 - rule_not_active
                 - limit_reached
                 - locked

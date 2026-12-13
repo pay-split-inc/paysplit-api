@@ -29,7 +29,7 @@ use infrastructure::{
     redis::ConnectionManager,
     refresh::RedisRefreshTokens,
     salary::PostgresSalary,
-    splitting::{PostgresRules, PostgresSplitHistory},
+    splitting::{PostgresRules, PostgresRunNow, PostgresSplitHistory},
     verification::{IdCipher, PostgresVerifications},
 };
 
@@ -63,6 +63,7 @@ pub struct AppState {
     pub beneficiaries: PostgresBeneficiaries,
     pub rules: PostgresRules,
     pub split_runs: PostgresSplitHistory,
+    pub run_now: PostgresRunNow,
     pub verifications: PostgresVerifications,
     pub dojah: Dojah,
     pub kyc: KycSettings,
@@ -100,7 +101,13 @@ impl AppState {
             otps: RedisOtpStore::new(redis.clone(), config.otp()).context("invalid OTP_*")?,
             hasher: Argon2Hasher::new(&config.hash()).context("invalid PASSWORD_HASH_*")?,
             accounts: PostgresAccounts::new(system.clone(), jobs.clone()),
-            salary: PostgresSalary::new(db.clone(), system.clone(), jobs, config.payment_wait),
+            salary: PostgresSalary::new(
+                db.clone(),
+                system.clone(),
+                jobs.clone(),
+                config.payment_wait,
+            ),
+            run_now: PostgresRunNow::new(db.clone(), system.clone(), jobs),
             payments: config.payments(),
             sign_up: config.sign_up(),
             resend_code: config.resend_code(),

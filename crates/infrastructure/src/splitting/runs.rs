@@ -24,12 +24,16 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Started {
     Salary(PaymentId),
+    /// The user asked for it.
+    Manual,
 }
 
 /// A rule as it is now, with what the step keeps a copy of.
-struct ActiveRule {
-    rule: SplitRule,
-    name: String,
+pub(crate) struct ActiveRule {
+    pub(crate) rule: SplitRule,
+    pub(crate) name: String,
+    /// What the wallet or beneficiary is called now.
+    pub(crate) destination_name: String,
     /// For a wallet: its account in the ledger.
     wallet_account: Option<Uuid>,
 }
@@ -57,6 +61,7 @@ pub(crate) async fn run(
     let status = RunStatus::of(plan.steps.iter().map(step_status));
     let (trigger, payment) = match started {
         Started::Salary(payment) => (Trigger::Salary, Some(payment.0)),
+        Started::Manual => (Trigger::Manual, None),
     };
     let run: Uuid = sqlx::query_scalar(
         "INSERT INTO split_runs (user_id, trigger, salary_payment_id, base_kobo, available_kobo,
@@ -156,7 +161,7 @@ pub(crate) async fn settle(
     .map_err(Unavailable::new)
 }
 
-fn step_status(step: &Step) -> StepStatus {
+pub(crate) fn step_status(step: &Step) -> StepStatus {
     match (step.outcome, step.destination) {
         (Outcome::Allocated(_), Destination::Wallet(_)) => StepStatus::Allocated,
         (Outcome::Allocated(_), Destination::Beneficiary(_)) => StepStatus::Pending,
@@ -245,17 +250,20 @@ type RuleRow = (
     Option<i32>,
     i16,
     Option<Uuid>,
+    String,
 );
 
 /// Oldest first, which settles ties in priority.
-async fn active_rules(
+pub(crate) async fn active_rules(
     tx: &mut Transaction<'_, Postgres>,
     user: UserId,
 ) -> Result<Vec<ActiveRule>, Unavailable> {
     let rows: Vec<RuleRow> = sqlx::query_as(
         "SELECT r.id, r.name, r.wallet_id, r.beneficiary_id, r.fixed_kobo, r.basis_points,
-                r.priority, w.account_id
-         FROM split_rules r LEFT JOIN wallets w ON w.id = r.wallet_id
+                r.priority, w.account_id, coalesce(w.name, b.name)
+         FROM split_rules r
+         LEFT JOIN wallets w ON w.id = r.wallet_id
+         LEFT JOIN beneficiaries b ON b.id = r.beneficiary_id
          WHERE r.user_id = $1 AND r.status = 'active' AND r.removed_at IS NULL
          ORDER BY r.created_at, r.id",
     )
@@ -266,7 +274,7 @@ async fn active_rules(
 
     rows.into_iter()
         .map(
-            |(id, name, wallet, beneficiary, fixed, points, priority, account)| {
+            |(id, name, wallet, beneficiary, fixed, points, priority, account, called)| {
                 Ok(ActiveRule {
                     rule: SplitRule {
                         id: RuleId(id),
@@ -276,6 +284,7 @@ async fn active_rules(
                         status: RuleStatus::Active,
                     },
                     name,
+                    destination_name: called,
                     wallet_account: account,
                 })
             },

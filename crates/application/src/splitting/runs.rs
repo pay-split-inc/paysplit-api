@@ -59,3 +59,38 @@ pub trait SplitRuns: Send + Sync {
         run: RunId,
     ) -> impl Future<Output = Result<Option<(SplitRun, Vec<SplitStep>)>, Unavailable>> + Send;
 }
+
+/// What "Run now" would do with what's in the salary account now. Nothing has moved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Preview {
+    /// What's in the salary account: both what's shared out and what percentages are of.
+    pub available: Money,
+    pub remainder: Money,
+    pub steps: Vec<SplitStep>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum RunNowError {
+    #[error("there's no salary account yet")]
+    NoSalaryAccount,
+    #[error("the salary account is empty")]
+    NothingToSplit,
+    #[error("no rule is active")]
+    NoActiveRules,
+    /// Money moved since the preview, so the user hasn't seen what this would do.
+    #[error("the salary account's balance changed")]
+    BalanceChanged,
+    #[error(transparent)]
+    Unavailable(#[from] Unavailable),
+}
+
+pub trait RunNow: Send + Sync {
+    fn preview(&self, user: UserId) -> impl Future<Output = Result<Preview, RunNowError>> + Send;
+
+    /// Split what's in the salary account, but only if it's still `expected`.
+    fn run_now(
+        &self,
+        user: UserId,
+        expected: Money,
+    ) -> impl Future<Output = Result<RunId, RunNowError>> + Send;
+}

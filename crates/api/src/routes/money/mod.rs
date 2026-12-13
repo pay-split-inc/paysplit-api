@@ -71,6 +71,16 @@ pub(super) fn routes() -> Vec<Route> {
             handler: get(split_runs::list),
         },
         Route {
+            method: "post",
+            path: "/v1/split-runs",
+            handler: post(split_runs::run_now),
+        },
+        Route {
+            method: "get",
+            path: "/v1/split-runs/preview",
+            handler: get(split_runs::preview),
+        },
+        Route {
             method: "get",
             path: "/v1/split-runs/{id}",
             handler: get(split_runs::find),

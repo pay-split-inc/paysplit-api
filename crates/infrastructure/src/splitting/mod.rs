@@ -2,6 +2,7 @@
 
 mod history;
 mod rules;
+mod run_now;
 pub(crate) mod runs;
 
 use application::Unavailable;
@@ -12,6 +13,7 @@ use domain::{
 };
 pub use history::PostgresSplitHistory;
 pub use rules::PostgresRules;
+pub use run_now::PostgresRunNow;
 use sqlx::PgConnection;
 use uuid::Uuid;
 

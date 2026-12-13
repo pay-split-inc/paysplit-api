@@ -1,14 +1,20 @@
-use application::splitting::runs::{SplitRun, SplitRuns, SplitStep};
-use axum::{Json, extract::State};
+use application::splitting::runs::{Preview, RunNow, RunNowError, SplitRun, SplitRuns, SplitStep};
+use axum::{Json, extract::State, http::StatusCode};
 use domain::{
     shared::money::Money,
     splitting::{Destination, RunId, StepStatus},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::{AppState, error::ApiError, path_id::PathId, signed_in::SignedIn};
+use crate::{
+    AppState,
+    body::JsonBody,
+    error::{ApiError, FieldCode, FieldError},
+    path_id::PathId,
+    signed_in::SignedIn,
+};
 
 #[derive(Debug, Serialize)]
 pub struct RunBody {
@@ -49,6 +55,19 @@ struct StepBody {
     amount_kobo: i64,
     available_kobo: Option<i64>,
     status: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PreviewBody {
+    available_kobo: i64,
+    remainder_kobo: i64,
+    steps: Vec<StepBody>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunNowRequest {
+    expected_available_kobo: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -125,4 +144,58 @@ pub async fn find(
         run: run.into(),
         steps: steps.into_iter().map(StepBody::from).collect(),
     }))
+}
+
+impl From<RunNowError> for ApiError {
+    fn from(err: RunNowError) -> Self {
+        match err {
+            RunNowError::NoSalaryAccount => Self::SalaryAccountFirst,
+            RunNowError::NothingToSplit => Self::NothingToSplit,
+            RunNowError::NoActiveRules => Self::NoActiveRules,
+            RunNowError::BalanceChanged => Self::BalanceChanged,
+            RunNowError::Unavailable(err) => err.into(),
+        }
+    }
+}
+
+/// `GET /v1/split-runs/preview`
+pub async fn preview(
+    SignedIn(identity): SignedIn,
+    State(state): State<AppState>,
+) -> Result<Json<PreviewBody>, ApiError> {
+    let Preview {
+        available,
+        remainder,
+        steps,
+    } = state.run_now.preview(identity.user).await?;
+    Ok(Json(PreviewBody {
+        available_kobo: available.kobo(),
+        remainder_kobo: remainder.kobo(),
+        steps: steps.into_iter().map(StepBody::from).collect(),
+    }))
+}
+
+/// `POST /v1/split-runs`
+pub async fn run_now(
+    SignedIn(identity): SignedIn,
+    State(state): State<AppState>,
+    JsonBody(request): JsonBody<RunNowRequest>,
+) -> Result<(StatusCode, Json<RunDetail>), ApiError> {
+    let expected = Money::from_kobo(request.expected_available_kobo)
+        .ok()
+        .filter(|expected| expected.kobo() > 0)
+        .ok_or_else(|| {
+            let message = "Send the available amount from the preview.";
+            let field = FieldError::new("expected_available_kobo", FieldCode::Invalid, message);
+            ApiError::InvalidFields(vec![field])
+        })?;
+    let user = identity.user;
+    let run = state.run_now.run_now(user, expected).await?;
+    let found = state.split_runs.find(user, run).await?;
+    let (run, steps) = found.ok_or(ApiError::Internal)?;
+    let detail = RunDetail {
+        run: run.into(),
+        steps: steps.into_iter().map(StepBody::from).collect(),
+    };
+    Ok((StatusCode::CREATED, Json(detail)))
 }

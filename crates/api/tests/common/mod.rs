@@ -149,6 +149,20 @@ impl User {
         }
     }
 
+    /// A `GET` whose answer isn't JSON, such as a file.
+    pub async fn get_raw(&self, uri: &str) -> Response {
+        let request = Request::builder()
+            .uri(uri)
+            .header("authorization", format!("Bearer {}", self.access))
+            .body(Body::empty())
+            .expect("valid");
+        self.app
+            .clone()
+            .oneshot(request)
+            .await
+            .expect("never fails")
+    }
+
     /// Make a request, and check the answer against what the spec says for `path`, where
     /// any `{id}` becomes `id`.
     pub async fn call(

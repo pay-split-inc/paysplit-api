@@ -21,6 +21,8 @@ use uuid::Uuid;
 const ALL: &str = "/v1/split-runs";
 const ONE: &str = "/v1/split-runs/{id}";
 const PREVIEW: &str = "/v1/split-runs/preview";
+const WITHDRAW: &str = "/v1/wallets/{id}/withdraw";
+const ONE_TX: &str = "/v1/transactions/{id}";
 
 async fn created(user: &User, path: &str, body: &Value) -> String {
     let (status, body) = user.call("POST", path, "", Some(body)).await;
@@ -316,4 +318,147 @@ async fn the_money_history_lists_each_movement(pool: PgPool) {
     let obi = User::new(&app, &pool).await;
     let (_, body) = obi.call("GET", "/v1/transactions", "", None).await;
     assert_eq!(body, json!({ "transactions": [] }));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_statement_downloads_as_csv(pool: PgPool) {
+    postgres::migrate(&pool).await.expect("migrations");
+    let app = app(pool.clone());
+    let ada = User::new(&app, &pool).await;
+    approve_kyc(&pool).await;
+    wallet_rule(&ada, "=Rent, House", 30_000, 1).await;
+    salary_arrives(&pool).await;
+
+    let response = ada.get_raw("/v1/transactions/export").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let headers = response.headers().clone();
+    assert_eq!(headers["content-type"], "text/csv; charset=utf-8");
+    assert_eq!(
+        headers["content-disposition"],
+        "attachment; filename=\"paysplit-statement-start-to-today.csv\""
+    );
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    let text = String::from_utf8(body.to_vec()).expect("UTF-8");
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0], "date,type,description,amount_ngn,transaction_id");
+    let mut rows: Vec<Vec<&str>> = lines[1..]
+        .iter()
+        .map(|line| line.splitn(4, ',').take(3).collect())
+        .collect();
+    rows.sort();
+    assert_eq!(rows.len(), 2);
+    assert!(
+        rows.iter()
+            .any(|row| row[1] == "salary_received" && row[2] == "Salary received")
+    );
+    // A name with a comma is quoted. It's inside the description, so it can't start a
+    // formula.
+    assert!(
+        text.contains(",wallet_allocation,\"To =Rent, House\",300.00,"),
+        "{text}"
+    );
+
+    // Days before anything happened: just the heading.
+    let empty = ada
+        .get_raw("/v1/transactions/export?from=2020-01-01&to=2020-01-31")
+        .await;
+    let body = axum::body::to_bytes(empty.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    assert_eq!(
+        &body[..],
+        b"date,type,description,amount_ngn,transaction_id\r\n"
+    );
+
+    for bad in ["?from=2026-12-31&to=2026-12-01", "?from=today", "?limit=5"] {
+        let response = ada.get_raw(&format!("/v1/transactions/export{bad}")).await;
+        let (status, body) = common::read(response).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+        common::check_response("get", "/v1/transactions/export", status, &body);
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn money_moves_back_from_a_wallet_once_per_request(pool: PgPool) {
+    postgres::migrate(&pool).await.expect("migrations");
+    let app = app(pool.clone());
+    let ada = User::new(&app, &pool).await;
+    approve_kyc(&pool).await;
+    wallet_rule(&ada, "Rent", 30_000, 1).await;
+    salary_arrives(&pool).await;
+    let (_, wallets) = ada.call("GET", "/v1/wallets", "", None).await;
+    let wallet = wallets["wallets"][0]["id"].as_str().expect("id").to_owned();
+
+    let request = json!({ "amount_kobo": 10_000, "request_id": Uuid::new_v4() });
+    check_request("post", WITHDRAW, &request);
+    for _ in 0..2 {
+        let (status, body) = ada.call("POST", WITHDRAW, &wallet, Some(&request)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["balance_kobo"], 20_000);
+    }
+    let (_, account) = ada.call("GET", "/v1/salary-account", "", None).await;
+    assert_eq!(account["balance_kobo"], 230_000);
+
+    let changed = json!({ "amount_kobo": 5_000, "request_id": request["request_id"] });
+    let (status, body) = ada.call("POST", WITHDRAW, &wallet, Some(&changed)).await;
+    assert_eq!(
+        (status, &body["error"]["code"]),
+        (StatusCode::CONFLICT, &json!("request_reused"))
+    );
+    let too_much = json!({ "amount_kobo": 20_001, "request_id": Uuid::new_v4() });
+    let (status, body) = ada.call("POST", WITHDRAW, &wallet, Some(&too_much)).await;
+    assert_eq!(
+        (status, &body["error"]["code"]),
+        (StatusCode::CONFLICT, &json!("not_enough_money"))
+    );
+    let zero = json!({ "amount_kobo": 0, "request_id": Uuid::new_v4() });
+    let (status, _) = ada.call("POST", WITHDRAW, &wallet, Some(&zero)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let obi = User::new(&app, &pool).await;
+    let (status, _) = obi.call("POST", WITHDRAW, &wallet, Some(&too_much)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (_, history) = ada.call("GET", "/v1/transactions", "", None).await;
+    assert_eq!(history["transactions"][0]["kind"], "wallet_return");
+    assert_eq!(history["transactions"][0]["wallet_name"], "Rent");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_transaction_opens_as_a_receipt(pool: PgPool) {
+    postgres::migrate(&pool).await.expect("migrations");
+    let app = app(pool.clone());
+    let ada = User::new(&app, &pool).await;
+    approve_kyc(&pool).await;
+    wallet_rule(&ada, "Rent", 30_000, 1).await;
+    salary_arrives(&pool).await;
+    let (_, list) = ada.call("GET", "/v1/transactions", "", None).await;
+    let rows = list["transactions"].as_array().expect("rows").clone();
+    let id = |kind: &str| {
+        let row = rows.iter().find(|row| row["kind"] == kind).expect("there");
+        row["id"].as_str().expect("id").to_owned()
+    };
+
+    let (status, salary) = ada.call("GET", ONE_TX, &id("salary_received"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(salary["reference"], "salary:flw:10670223");
+    assert_eq!(salary["provider_reference"], "10670223");
+    assert_eq!(salary["run_id"], Value::Null);
+
+    let (status, rent) = ada
+        .call("GET", ONE_TX, &id("wallet_allocation"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(rent["rule_name"], "Rent");
+    assert_eq!(rent["transaction"]["amount_kobo"], 30_000);
+    let (_, runs) = ada.call("GET", ALL, "", None).await;
+    assert_eq!(rent["run_id"], runs["split_runs"][0]["id"]);
+
+    let obi = User::new(&app, &pool).await;
+    let (status, _) = obi
+        .call("GET", ONE_TX, &id("wallet_allocation"), None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

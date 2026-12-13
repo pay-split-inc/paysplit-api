@@ -121,6 +121,33 @@ pub async fn remove(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WithdrawRequest {
+    amount_kobo: i64,
+    request_id: Uuid,
+}
+
+/// `POST /v1/wallets/{id}/withdraw`
+pub async fn withdraw(
+    SignedIn(identity): SignedIn,
+    PathId(id): PathId,
+    State(state): State<AppState>,
+    JsonBody(request): JsonBody<WithdrawRequest>,
+) -> Result<Json<WalletBody>, ApiError> {
+    let amount = Amount::from_kobo(request.amount_kobo).map_err(|_| {
+        let message = "Enter an amount from ₦0.01 to ₦100,000,000,000.";
+        ApiError::InvalidFields(vec![FieldError::new(
+            "amount_kobo",
+            FieldCode::Invalid,
+            message,
+        )])
+    })?;
+    let wallets = &state.wallets;
+    let wallet = wallets.withdraw(identity.user, WalletId(id), amount, request.request_id);
+    Ok(Json(wallet.await?.into()))
+}
+
 /// Reports every bad field at once, not just the first.
 fn validate(request: &WalletRequest) -> Result<WalletDetails, ApiError> {
     let name = fields::label("name", &request.name);
@@ -207,6 +234,8 @@ impl From<WalletError> for ApiError {
             WalletError::TooMany => Self::LimitReached,
             WalletError::HasRule => Self::HasRule,
             WalletError::NotEmpty => Self::WalletNotEmpty,
+            WalletError::NotEnough => Self::NotEnoughMoney,
+            WalletError::RequestReused => Self::RequestReused,
             WalletError::Unavailable(err) => err.into(),
         }
     }

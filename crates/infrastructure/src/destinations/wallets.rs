@@ -3,11 +3,12 @@ use application::{
     destinations::wallets::{
         Direction, Wallet, WalletDetails, WalletError, WalletHistory, WalletMovement, Wallets,
     },
+    ledger::PostError,
 };
 use domain::{
     destinations::{WalletCategory, WalletDescription, WalletId, WalletName},
     identity::UserId,
-    ledger::{AccountId, AccountKind, TransactionId},
+    ledger::{AccountId, AccountKind, Posting, Reference, TransactionId, TransactionKind},
     shared::{amount::Amount, money::Money},
     splitting::Destination,
 };
@@ -205,6 +206,54 @@ impl Wallets for PostgresWallets {
             })?;
         tx.commit().await.map_err(Unavailable::new)?;
         Ok(())
+    }
+
+    async fn withdraw(
+        &self,
+        user: UserId,
+        wallet: WalletId,
+        amount: Amount,
+        request: Uuid,
+    ) -> Result<Wallet, WalletError> {
+        let mut tx = riverqueue::database::begin_postgres(self.system.pool())
+            .await
+            .map_err(Unavailable::new)?;
+        one_at_a_time(&mut tx, user).await?;
+        let account: Option<Uuid> = sqlx::query_scalar(
+            "SELECT account_id FROM wallets
+             WHERE id = $1 AND user_id = $2 AND removed_at IS NULL",
+        )
+        .bind(wallet.0)
+        .bind(user.0)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(Unavailable::new)?;
+        let account = AccountId(account.ok_or(WalletError::NotFound)?);
+        let salary = ledger::own_account(&mut tx, user, AccountKind::Salary).await?;
+
+        // The request's id names the movement, so the same request can only move it once.
+        let reference = Reference::parse(&format!("wallet-return:{request}"));
+        let reference = reference.map_err(Unavailable::new)?;
+        let posting = Posting::transfer(
+            user,
+            TransactionKind::WalletReturn,
+            reference,
+            (account, salary),
+            amount.money(),
+        );
+        let posting = posting.map_err(Unavailable::new)?;
+        ledger::post(&mut tx, &posting)
+            .await
+            .map_err(|err| match err {
+                PostError::InsufficientFunds => WalletError::NotEnough,
+                PostError::ReferenceReused => WalletError::RequestReused,
+                PostError::AccountUnusable => WalletError::NotFound,
+                PostError::Unavailable(err) => err.into(),
+            })?;
+        tx.commit().await.map_err(Unavailable::new)?;
+
+        let mut tx = self.app.begin(user).await.map_err(Unavailable::new)?;
+        read(&mut tx, user, wallet).await
     }
 }
 

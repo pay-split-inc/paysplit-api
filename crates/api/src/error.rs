@@ -52,6 +52,10 @@ pub enum ApiError {
     NoActiveRules,
     #[error("the salary account's balance changed since the preview")]
     BalanceChanged,
+    #[error("there's less money there than that")]
+    NotEnoughMoney,
+    #[error("the request id was already used for something else")]
+    RequestReused,
     #[error("the split rule isn't active")]
     RuleNotActive,
     #[error("the user has as many as they may")]
@@ -132,6 +136,8 @@ enum ErrorCode {
     NothingToSplit,
     NoActiveRules,
     BalanceChanged,
+    NotEnoughMoney,
+    RequestReused,
     RuleNotActive,
     LimitReached,
     IncorrectDetails,
@@ -241,6 +247,16 @@ impl ApiError {
                 StatusCode::CONFLICT,
                 ErrorCode::BalanceChanged,
                 "Your salary account's balance changed. Look at the preview again.",
+            ),
+            Self::NotEnoughMoney => (
+                StatusCode::CONFLICT,
+                ErrorCode::NotEnoughMoney,
+                "There isn't that much money there.",
+            ),
+            Self::RequestReused => (
+                StatusCode::CONFLICT,
+                ErrorCode::RequestReused,
+                "That request was already used for something else. Try again.",
             ),
             Self::HasRule => (
                 StatusCode::CONFLICT,

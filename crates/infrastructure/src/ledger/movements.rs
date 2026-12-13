@@ -2,14 +2,15 @@
 
 use application::{
     Unavailable,
-    ledger::{Movement, Movements},
+    ledger::{Movement, MovementDetail, Movements},
 };
 use domain::{
     identity::UserId,
     ledger::{TransactionId, TransactionKind},
     shared::money::Money,
+    splitting::RunId,
 };
-use time::OffsetDateTime;
+use time::{Date, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::postgres::AppPool;
@@ -29,8 +30,82 @@ type Row = (
     OffsetDateTime,
 );
 
+type DetailRow = (
+    String,
+    Option<Uuid>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
 impl Movements for PostgresMovements {
     async fn list(&self, user: UserId) -> Result<Vec<Movement>, Unavailable> {
+        self.read(user, None, None, Some(RECENT), None).await
+    }
+
+    async fn find(
+        &self,
+        user: UserId,
+        id: TransactionId,
+    ) -> Result<Option<MovementDetail>, Unavailable> {
+        let Some(movement) = self.read(user, None, None, None, Some(id)).await?.pop() else {
+            return Ok(None);
+        };
+        let mut tx = self.0.begin(user).await.map_err(Unavailable::new)?;
+        // A split step points at the movement out of the salary account; a payout at the
+        // movement that ended it. Either leads to the run, the rule and the transfer.
+        let row: DetailRow = sqlx::query_as(
+            "SELECT t.reference,
+                    coalesce(s.run_id, ps.run_id),
+                    coalesce(s.rule_name, ps.rule_name),
+                    coalesce(p.status, pe.status),
+                    coalesce(p.provider_id, pe.provider_id, sp.provider_id)
+             FROM ledger_transactions t
+             LEFT JOIN split_steps s ON s.ledger_transaction_id = t.id
+             LEFT JOIN payouts p ON p.run_id = s.run_id AND p.position = s.position
+             LEFT JOIN payouts pe ON pe.ledger_transaction_id = t.id
+             LEFT JOIN split_steps ps ON ps.run_id = pe.run_id AND ps.position = pe.position
+             LEFT JOIN salary_payments sp ON sp.ledger_transaction_id = t.id
+             WHERE t.id = $1 AND t.user_id = $2",
+        )
+        .bind(id.0)
+        .bind(user.0)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(Unavailable::new)?;
+        let (reference, run, rule_name, transfer_status, provider_reference) = row;
+        Ok(Some(MovementDetail {
+            movement,
+            reference,
+            run: run.map(RunId),
+            rule_name,
+            transfer_status,
+            provider_reference,
+        }))
+    }
+
+    async fn statement(
+        &self,
+        user: UserId,
+        from: Option<Date>,
+        to: Option<Date>,
+    ) -> Result<Vec<Movement>, Unavailable> {
+        let mut oldest_first = self.read(user, from, to, None, None).await?;
+        oldest_first.reverse();
+        Ok(oldest_first)
+    }
+}
+
+impl PostgresMovements {
+    /// Newest first. Days are in Nigeria, where the users are.
+    async fn read(
+        &self,
+        user: UserId,
+        from: Option<Date>,
+        to: Option<Date>,
+        limit: Option<i64>,
+        only: Option<TransactionId>,
+    ) -> Result<Vec<Movement>, Unavailable> {
         let mut tx = self.0.begin(user).await.map_err(Unavailable::new)?;
         // Only the user's own entries: what they gained or lost is the larger side, since
         // money from or to outside touches only one of their accounts.
@@ -49,13 +124,18 @@ impl Movements for PostgresMovements {
              JOIN ledger_entries e ON e.transaction_id = t.id
              JOIN ledger_accounts a ON a.id = e.account_id AND a.user_id = t.user_id
              LEFT JOIN wallets w ON w.account_id = a.id
-             WHERE t.user_id = $1
+             WHERE t.user_id = $1 AND ($5::uuid IS NULL OR t.id = $5)
+               AND ($2::date IS NULL OR t.created_at >= $2::date AT TIME ZONE 'Africa/Lagos')
+               AND ($3::date IS NULL OR t.created_at < ($3::date + 1) AT TIME ZONE 'Africa/Lagos')
              GROUP BY t.id
-             ORDER BY t.created_at DESC, t.id
-             LIMIT $2",
+             ORDER BY t.created_at DESC, t.id DESC
+             LIMIT $4",
         )
         .bind(user.0)
-        .bind(RECENT)
+        .bind(from)
+        .bind(to)
+        .bind(limit)
+        .bind(only.map(|id| id.0))
         .fetch_all(&mut *tx)
         .await
         .map_err(Unavailable::new)?;

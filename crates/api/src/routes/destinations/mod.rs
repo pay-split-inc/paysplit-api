@@ -36,6 +36,11 @@ pub(super) fn routes() -> Vec<Route> {
             handler: delete(wallets::remove),
         },
         Route {
+            method: "post",
+            path: "/v1/wallets/{id}/withdraw",
+            handler: post(wallets::withdraw),
+        },
+        Route {
             method: "get",
             path: "/v1/banks",
             handler: get(banks::list),

@@ -62,6 +62,11 @@ pub enum WalletError {
     NotEmpty,
     #[error("a split rule sends money to the wallet")]
     HasRule,
+    #[error("the wallet has less money than that")]
+    NotEnough,
+    /// The same request id was sent before with a different amount or wallet.
+    #[error("the request id was already used for something else")]
+    RequestReused,
     #[error(transparent)]
     Unavailable(#[from] Unavailable),
 }
@@ -94,4 +99,14 @@ pub trait Wallets: Send + Sync {
         user: UserId,
         wallet: WalletId,
     ) -> impl Future<Output = Result<(), WalletError>> + Send;
+
+    /// Move `amount` back to the salary account. The same `request` moves it only once, so a
+    /// retry or a double click is harmless.
+    fn withdraw(
+        &self,
+        user: UserId,
+        wallet: WalletId,
+        amount: Amount,
+        request: uuid::Uuid,
+    ) -> impl Future<Output = Result<Wallet, WalletError>> + Send;
 }

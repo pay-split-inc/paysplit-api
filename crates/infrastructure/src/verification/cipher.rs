@@ -39,7 +39,7 @@ impl IdCipher {
             msg: number.expose().as_bytes(),
             aad: user.0.as_bytes(),
         };
-        
+
         let sealed = self.0.encrypt(Nonce::from_slice(&nonce), payload);
         // Fails only for messages of many gigabytes.
         let sealed = sealed.unwrap_or_default();

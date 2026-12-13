@@ -238,6 +238,7 @@ mod tests {
             secret_key: "test-key".into(),
             timeout: Duration::from_millis(500),
             banks_lifetime,
+            transfer_reference_suffix: String::new(),
         }
     }
 

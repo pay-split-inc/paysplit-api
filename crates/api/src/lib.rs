@@ -22,6 +22,7 @@ use infrastructure::{
     flutterwave::Flutterwave,
     identity::{AccessTokens, Argon2Hasher, PostgresAccounts, PostgresProfiles, PostgresSessions},
     jobs,
+    ledger::PostgresMovements,
     lockout::Lockout,
     otp::RedisOtpStore,
     postgres::{AppPool, SystemPool},
@@ -29,7 +30,7 @@ use infrastructure::{
     redis::ConnectionManager,
     refresh::RedisRefreshTokens,
     salary::PostgresSalary,
-    splitting::PostgresRules,
+    splitting::{PostgresRules, PostgresRunNow, PostgresSplitHistory},
     verification::{IdCipher, PostgresVerifications},
 };
 
@@ -62,6 +63,9 @@ pub struct AppState {
     pub wallets: PostgresWallets,
     pub beneficiaries: PostgresBeneficiaries,
     pub rules: PostgresRules,
+    pub split_runs: PostgresSplitHistory,
+    pub run_now: PostgresRunNow,
+    pub movements: PostgresMovements,
     pub verifications: PostgresVerifications,
     pub dojah: Dojah,
     pub kyc: KycSettings,
@@ -99,7 +103,13 @@ impl AppState {
             otps: RedisOtpStore::new(redis.clone(), config.otp()).context("invalid OTP_*")?,
             hasher: Argon2Hasher::new(&config.hash()).context("invalid PASSWORD_HASH_*")?,
             accounts: PostgresAccounts::new(system.clone(), jobs.clone()),
-            salary: PostgresSalary::new(db.clone(), system.clone(), jobs, config.payment_wait),
+            salary: PostgresSalary::new(
+                db.clone(),
+                system.clone(),
+                jobs.clone(),
+                config.payment_wait,
+            ),
+            run_now: PostgresRunNow::new(db.clone(), system.clone(), jobs),
             payments: config.payments(),
             sign_up: config.sign_up(),
             resend_code: config.resend_code(),
@@ -113,6 +123,8 @@ impl AppState {
             wallets: PostgresWallets::new(db.clone(), system.clone(), config.max_wallets),
             beneficiaries: PostgresBeneficiaries::new(db.clone(), config.max_beneficiaries),
             rules: PostgresRules(db.clone()),
+            split_runs: PostgresSplitHistory(db.clone()),
+            movements: PostgresMovements(db.clone()),
             verifications: PostgresVerifications::new(
                 db.clone(),
                 system.clone(),
@@ -153,7 +165,7 @@ pub fn app(state: AppState, settings: HttpSettings) -> Router {
     let mut router = Router::new();
     for route in routes::all() {
         let mut handler = route.handler;
-        if route.path == routes::verification::SELFIE_PATH {
+        if route.path == routes::users::verification::SELFIE_PATH {
             handler = handler.layer(DefaultBodyLimit::max(settings.max_selfie_bytes));
         }
         router = router.route(route.path, handler);

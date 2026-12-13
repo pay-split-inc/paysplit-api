@@ -128,6 +128,7 @@ dependencies = [
  "secrecy",
  "thiserror 2.0.21",
  "time",
+ "tokio",
  "uuid",
 ]
 
@@ -729,6 +730,7 @@ dependencies = [
 name = "domain"
 version = "0.1.0"
 dependencies = [
+ "phonelib",
  "rust_iso3166",
  "secrecy",
  "thiserror 2.0.21",
@@ -2046,6 +2048,12 @@ checksum = "67eabc2ef2a60eb7faa00097bd1ffdb5bd28e62bf39990626a582201b7a754e5"
 dependencies = [
  "siphasher",
 ]
+
+[[package]]
+name = "phonelib"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2e00264bedbb05224316b8133344107d1482d8fa2600c61a5a0b9ea3dc4bcb14"
 
 [[package]]
 name = "pin-project-lite"

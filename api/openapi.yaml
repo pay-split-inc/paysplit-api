@@ -25,6 +25,12 @@ tags:
       How a salary is shared out. Each rule sends part of it to one wallet or beneficiary.
       Only active rules run, in order of priority: 1 first, 10 last, and the older of two
       with the same priority. Percentages are of the whole salary, not of what's left.
+  - name: split runs
+    description: |
+      Splits that were carried out. A salary payment is split by your active rules as soon
+      as it arrives. Each run keeps a copy of what its rules said at the time.
+  - name: transactions
+    description: Every movement of your money, from the ledger.
   - name: verification
     description: |
       KYC, for Nigeria: a BVN or NIN, then a selfie. Money can't move until it's approved.
@@ -815,6 +821,145 @@ paths:
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/split-runs:
+    get:
+      operationId: listSplitRuns
+      tags: [split runs]
+      summary: Your split history
+      description: |
+        The latest 50, newest first. A run is `pending` while a transfer to a beneficiary is
+        still on its way; then `successful` if every rule's share got where it was going,
+        `partially_completed` if only some did, and `failed` if none did. What a run didn't
+        share out stays in your salary account (`remainder_kobo`).
+      security: [{ accessToken: [] }]
+      responses:
+        "200":
+          description: Your runs.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SplitRuns" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      operationId: runSplitNow
+      tags: [split runs]
+      summary: Split what's in your salary account now
+      description: |
+        "Run now". Splits what's in your salary account by your active rules, exactly as
+        the preview showed: percentages are of that amount. Send the `available_kobo` from
+        the preview; if the balance has changed since, nothing moves and the answer is
+        `409 balance_changed`, so you never split an amount you didn't see. Money already
+        split never comes back to the salary account except from a failed transfer, so the
+        same money can't be split twice.
+      security: [{ accessToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RunSplitNow" }
+            example:
+              expected_available_kobo: 22000000
+      responses:
+        "201":
+          description: Split. Transfers to beneficiaries are on their way.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SplitRunDetail" }
+        "400": { $ref: "#/components/responses/InvalidBody" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "409":
+          description: |
+            Nothing was split. Codes: `salary_account_first`, `nothing_to_split` (the salary
+            account is empty), `no_active_rules`, or `balance_changed` (look at the preview
+            again).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/InvalidFields" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/split-runs/preview:
+    get:
+      operationId: previewSplitNow
+      tags: [split runs]
+      summary: What "Run now" would do
+      description: |
+        Your active rules applied to what's in your salary account now. Nothing moves. Each
+        step's `status` is what it would become: `allocated` for a wallet, `pending` for a
+        transfer to a beneficiary, or skipped as `insufficient_funds` or `too_small`.
+      security: [{ accessToken: [] }]
+      responses:
+        "200":
+          description: The plan.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SplitPreview" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "409":
+          description: |
+            Nothing to preview. Codes: `salary_account_first`, `nothing_to_split`, or
+            `no_active_rules`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/split-runs/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The run's id.
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getSplitRun
+      tags: [split runs]
+      summary: One split, step by step
+      description: |
+        One of your runs, with a step for each rule that was active, in the order they ran.
+        A skipped step says why: `insufficient_funds` (with what was left when its turn
+        came) or `too_small` (its share rounded down to nothing). The rule's name and
+        priority are as they were then.
+      security: [{ accessToken: [] }]
+      responses:
+        "200":
+          description: The run.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SplitRunDetail" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/transactions:
+    get:
+      operationId: listTransactions
+      tags: [transactions]
+      summary: Your money's history
+      description: |
+        The latest 100 movements of your money, newest first. `kind` says what happened:
+        `salary_received` (into your salary account), `wallet_allocation` (salary account
+        to a wallet), `wallet_return` (a wallet back to your salary account),
+        `payout_started` (salary account to a beneficiary, on its way), `payout_completed`
+        (it arrived), `payout_failed` (it came back to your salary account). Moving money
+        between your own accounts is never counted as money received.
+      security: [{ accessToken: [] }]
+      responses:
+        "200":
+          description: Your transactions.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transactions" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/verification:
     get:
       operationId: getVerification
@@ -1395,6 +1540,139 @@ components:
         split_rules:
           type: array
           items: { $ref: "#/components/schemas/SplitRule" }
+    SplitRun:
+      type: object
+      additionalProperties: false
+      required:
+        [id, trigger, status, base_kobo, available_kobo, remainder_kobo, to_wallets_kobo,
+         to_beneficiaries_kobo, on_the_way_kobo, created_at, finished_at]
+      properties:
+        id: { type: string, format: uuid }
+        trigger:
+          type: string
+          enum: [salary, manual]
+          description: "`salary`: a salary payment arrived. `manual`: you asked for it."
+        status: { type: string, enum: [pending, successful, partially_completed, failed] }
+        base_kobo: { type: integer, minimum: 1, description: What percentages were taken of. }
+        available_kobo: { type: integer, minimum: 1, description: What could be shared out. }
+        remainder_kobo: { type: integer, minimum: 0, description: What stayed in the salary account. }
+        to_wallets_kobo: { type: integer, minimum: 0, description: Now in your wallets. }
+        to_beneficiaries_kobo:
+          type: integer
+          minimum: 0
+          description: Arrived at beneficiaries' banks.
+        on_the_way_kobo:
+          type: integer
+          minimum: 0
+          description: Still on its way to beneficiaries.
+        created_at: { type: string, format: date-time }
+        finished_at:
+          type: [string, "null"]
+          format: date-time
+          description: Null while it's pending.
+    SplitRuns:
+      type: object
+      additionalProperties: false
+      required: [split_runs]
+      properties:
+        split_runs:
+          type: array
+          items: { $ref: "#/components/schemas/SplitRun" }
+    SplitStep:
+      type: object
+      additionalProperties: false
+      required:
+        [rule_id, rule_name, priority, destination, requested_kobo, amount_kobo,
+         available_kobo, status]
+      properties:
+        rule_id: { type: string, format: uuid }
+        rule_name: { type: string }
+        priority: { type: integer, minimum: 1, maximum: 10 }
+        destination:
+          type: object
+          additionalProperties: false
+          required: [type, id, name]
+          properties:
+            type: { type: string, enum: [wallet, beneficiary] }
+            id: { type: string, format: uuid }
+            name: { type: string, description: As it's called now. }
+        requested_kobo:
+          type: integer
+          minimum: 0
+          description: What the rule asked for. Zero when its share rounded down to nothing.
+        amount_kobo:
+          type: integer
+          minimum: 0
+          description: What left the salary account for it. Zero when skipped or failed.
+        available_kobo:
+          type: [integer, "null"]
+          minimum: 0
+          description: When skipped for lack of money, what was left when its turn came.
+        status:
+          type: string
+          enum: [allocated, pending, sent, failed, insufficient_funds, too_small]
+          description: |
+            `allocated`: in the wallet. `pending`: on its way to the beneficiary. `sent`: the
+            beneficiary's bank has it. `failed`: the transfer failed and the money went back
+            to your salary account. `insufficient_funds` and `too_small`: skipped.
+    SplitPreview:
+      type: object
+      additionalProperties: false
+      required: [available_kobo, remainder_kobo, steps]
+      properties:
+        available_kobo:
+          type: integer
+          minimum: 1
+          description: What's in your salary account. Send it back to run the split.
+        remainder_kobo: { type: integer, minimum: 0, description: What would stay. }
+        steps:
+          type: array
+          items: { $ref: "#/components/schemas/SplitStep" }
+    RunSplitNow:
+      type: object
+      additionalProperties: false
+      required: [expected_available_kobo]
+      properties:
+        expected_available_kobo:
+          type: integer
+          minimum: 1
+          description: The `available_kobo` from the preview you agreed to.
+    SplitRunDetail:
+      type: object
+      additionalProperties: false
+      required: [run, steps]
+      properties:
+        run: { $ref: "#/components/schemas/SplitRun" }
+        steps:
+          type: array
+          items: { $ref: "#/components/schemas/SplitStep" }
+    Transaction:
+      type: object
+      additionalProperties: false
+      required: [id, kind, amount_kobo, wallet_name, beneficiary_name, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind:
+          type: string
+          enum:
+            [salary_received, wallet_allocation, wallet_return, payout_started,
+             payout_completed, payout_failed]
+        amount_kobo: { type: integer, minimum: 1 }
+        wallet_name:
+          type: [string, "null"]
+          description: The wallet it went into or came out of, as it's called now.
+        beneficiary_name:
+          type: [string, "null"]
+          description: The beneficiary it was sent to, as they're called now.
+        created_at: { type: string, format: date-time }
+    Transactions:
+      type: object
+      additionalProperties: false
+      required: [transactions]
+      properties:
+        transactions:
+          type: array
+          items: { $ref: "#/components/schemas/Transaction" }
     Contact:
       type: object
       additionalProperties: false
@@ -1512,6 +1790,9 @@ components:
                 - verification_finished
                 - kyc_required
                 - salary_account_first
+                - nothing_to_split
+                - no_active_rules
+                - balance_changed
                 - rule_not_active
                 - limit_reached
                 - locked

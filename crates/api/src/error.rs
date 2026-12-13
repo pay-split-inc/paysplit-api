@@ -46,6 +46,12 @@ pub enum ApiError {
     SalaryAccountFirst,
     #[error("a split rule sends money there")]
     HasRule,
+    #[error("the salary account is empty")]
+    NothingToSplit,
+    #[error("no split rule is active")]
+    NoActiveRules,
+    #[error("the salary account's balance changed since the preview")]
+    BalanceChanged,
     #[error("the split rule isn't active")]
     RuleNotActive,
     #[error("the user has as many as they may")]
@@ -123,6 +129,9 @@ enum ErrorCode {
     VerificationFinished,
     KycRequired,
     SalaryAccountFirst,
+    NothingToSplit,
+    NoActiveRules,
+    BalanceChanged,
     RuleNotActive,
     LimitReached,
     IncorrectDetails,
@@ -217,6 +226,21 @@ impl ApiError {
                 StatusCode::CONFLICT,
                 ErrorCode::SalaryAccountFirst,
                 "Open your salary account first.",
+            ),
+            Self::NothingToSplit => (
+                StatusCode::CONFLICT,
+                ErrorCode::NothingToSplit,
+                "There's no money in your salary account to split.",
+            ),
+            Self::NoActiveRules => (
+                StatusCode::CONFLICT,
+                ErrorCode::NoActiveRules,
+                "Turn on a split rule first.",
+            ),
+            Self::BalanceChanged => (
+                StatusCode::CONFLICT,
+                ErrorCode::BalanceChanged,
+                "Your salary account's balance changed. Look at the preview again.",
             ),
             Self::HasRule => (
                 StatusCode::CONFLICT,

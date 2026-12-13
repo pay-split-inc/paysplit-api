@@ -76,3 +76,40 @@ fn parse_email(raw: &str) -> Result<Email, FieldError> {
     Email::parse(raw)
         .map_err(|_| FieldError::new("email", FieldCode::Invalid, "Enter a valid email address."))
 }
+
+pub(super) fn routes() -> Vec<super::Route> {
+    use axum::routing::post;
+
+    vec![
+        super::Route {
+            method: "post",
+            path: "/v1/auth/sign-up",
+            handler: post(sign_up::sign_up),
+        },
+        super::Route {
+            method: "post",
+            path: "/v1/auth/verify-email",
+            handler: post(verify_email::verify_email),
+        },
+        super::Route {
+            method: "post",
+            path: "/v1/auth/resend-code",
+            handler: post(resend_code::resend_code),
+        },
+        super::Route {
+            method: "post",
+            path: "/v1/auth/login",
+            handler: post(log_in::log_in),
+        },
+        super::Route {
+            method: "post",
+            path: "/v1/auth/refresh",
+            handler: post(refresh::refresh),
+        },
+        super::Route {
+            method: "post",
+            path: "/v1/auth/logout",
+            handler: post(log_out::log_out),
+        },
+    ]
+}

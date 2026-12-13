@@ -80,7 +80,7 @@ pub async fn list(
     State(state): State<AppState>,
 ) -> Result<Json<WalletList>, ApiError> {
     let wallets = state.wallets.list(identity.user).await?;
-    
+
     let wallets = wallets.into_iter().map(WalletBody::from).collect();
     Ok(Json(WalletList { wallets }))
 }

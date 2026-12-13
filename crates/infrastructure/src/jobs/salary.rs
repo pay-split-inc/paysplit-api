@@ -119,6 +119,7 @@ mod tests {
             secret_key: "test-key".into(),
             timeout: Duration::from_millis(500),
             banks_lifetime: Duration::from_mins(1),
+            transfer_reference_suffix: String::new(),
         };
         let checker = PaymentChecker {
             store,

@@ -24,6 +24,7 @@ use crate::{
     jobs::{Client, salary::ConfirmSalaryPayment},
     ledger,
     postgres::{AppPool, SystemPool},
+    splitting::{self, runs::Started},
 };
 
 /// How many payments a user sees.
@@ -114,7 +115,7 @@ impl SalaryAccounts for PostgresSalary {
                 .await
                 .map_err(Unavailable::new)?;
         if !has {
-            let ledger_account = salary_ledger_account(&mut tx, user).await?;
+            let ledger_account = ledger::own_account(&mut tx, user, AccountKind::Salary).await?;
             sqlx::query(
                 "INSERT INTO salary_accounts
                     (user_id, ledger_account_id, provider_reference, account_number, bank_name)
@@ -168,6 +169,7 @@ impl SalaryAccounts for PostgresSalary {
             amount: None,
             created_at,
         };
+
         Ok((payment, reference))
     }
 
@@ -207,6 +209,8 @@ impl SalaryAccounts for PostgresSalary {
             return Ok(());
         }
         let user = UserId(user);
+        // A split started by the user waits for this one, and then sees the money.
+        crate::postgres::one_at_a_time(&mut tx, user).await?;
 
         let salary: Uuid =
             sqlx::query_scalar("SELECT ledger_account_id FROM salary_accounts WHERE user_id = $1")
@@ -233,6 +237,11 @@ impl SalaryAccounts for PostgresSalary {
         .execute(&mut *tx)
         .await
         .map_err(Unavailable::new)?;
+
+        // Shared out at once, so the money is never there unsplit for something else to use.
+        let started = Started::Salary(payment);
+        let jobs = &self.jobs;
+        splitting::runs::run(&mut tx, jobs, user, started, paid.amount, paid.amount).await?;
         tx.commit().await.map_err(Unavailable::new)
     }
 
@@ -276,23 +285,6 @@ impl SalaryAccounts for PostgresSalary {
     }
 }
 
-/// The user's salary account in the ledger, opened if they have none yet.
-async fn salary_ledger_account(
-    db: &mut PgConnection,
-    user: UserId,
-) -> Result<AccountId, Unavailable> {
-    let found: Option<Uuid> =
-        sqlx::query_scalar("SELECT id FROM ledger_accounts WHERE user_id = $1 AND kind = 'salary'")
-            .bind(user.0)
-            .fetch_optional(&mut *db)
-            .await
-            .map_err(Unavailable::new)?;
-    match found {
-        Some(id) => Ok(AccountId(id)),
-        None => ledger::open_account(db, user, AccountKind::Salary).await,
-    }
-}
-
 /// The user is owed all that was paid. What the provider kept is our cost, not theirs.
 async fn salary_posting(
     db: &mut PgConnection,
@@ -306,6 +298,7 @@ async fn salary_posting(
     .fetch_all(db)
     .await
     .map_err(Unavailable::new)?;
+
     let account = |kind: &str| {
         let found = ours.iter().find(|(_, found)| found == kind);
         found.map(|(id, _)| AccountId(*id))
@@ -477,6 +470,52 @@ mod tests {
         store.fail(payment.id).await.expect("ignored");
         let payments = store.payments(ada).await.expect("listed");
         assert_eq!(payments[0].status, PaymentStatus::Received);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn a_received_payment_is_split_once_by_the_active_rules(pool: PgPool) {
+        let store = store(&pool, Duration::from_hours(1)).await;
+        let ada = add_user(&pool).await;
+        store
+            .save(ada, &account("0067100155"), "account-1")
+            .await
+            .expect("saved");
+        let wallet: Uuid = sqlx::query_scalar(
+            "WITH account AS (INSERT INTO ledger_accounts (kind, user_id)
+                              VALUES ('wallet', $1) RETURNING id)
+             INSERT INTO wallets (user_id, account_id, name, category)
+             SELECT $1, id, 'Rent', 'rent' FROM account RETURNING id",
+        )
+        .bind(ada.0)
+        .fetch_one(&pool)
+        .await
+        .expect("added");
+        sqlx::query(
+            "INSERT INTO split_rules (user_id, name, wallet_id, basis_points, priority, status)
+             VALUES ($1, 'Rent', $2, 1000, 1, 'active')",
+        )
+        .bind(ada.0)
+        .bind(wallet)
+        .execute(&pool)
+        .await
+        .expect("added");
+
+        let amount = Amount::from_kobo(250_000).expect("valid");
+        let (payment, _) = store.start_payment(ada, amount).await.expect("started");
+        for _ in 0..2 {
+            let paid_in = paid("10670223", 250_000, 3_500);
+            store.receive(payment.id, &paid_in).await.expect("received");
+        }
+
+        // A tenth went to the wallet; the rest stays.
+        let account = store.find(ada).await.expect("found").expect("there");
+        assert_eq!(account.balance, money(225_000));
+        let runs: Vec<(Uuid, String)> =
+            sqlx::query_as("SELECT salary_payment_id, status FROM split_runs")
+                .fetch_all(&pool)
+                .await
+                .expect("read");
+        assert_eq!(runs, [(payment.id.0, "successful".to_owned())]);
     }
 
     #[sqlx::test(migrations = false)]

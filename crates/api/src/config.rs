@@ -139,6 +139,9 @@ pub struct Config {
     pub payment_wait: Duration,
     #[serde(with = "humantime_serde")]
     pub payment_check_every: Duration,
+    pub flw_transfer_reference_suffix: String,
+    #[serde(with = "humantime_serde")]
+    pub payout_check_every: Duration,
     pub test_payments: bool,
     pub test_payments_max: u32,
     #[serde(with = "humantime_serde")]
@@ -218,6 +221,8 @@ impl Config {
             .merge(Serialized::default("salary_account_opens_window", "1h"))
             .merge(Serialized::default("payment_wait", "1h"))
             .merge(Serialized::default("payment_check_every", "30s"))
+            .merge(Serialized::default("flw_transfer_reference_suffix", ""))
+            .merge(Serialized::default("payout_check_every", "30s"))
             .merge(Serialized::default("test_payments", false))
             .merge(Serialized::default("test_payments_max", 10))
             .merge(Serialized::default("test_payments_window", "1h"))
@@ -356,6 +361,7 @@ impl Config {
             secret_key: self.flw_secret_key.clone(),
             timeout: self.flw_timeout,
             banks_lifetime: self.banks_lifetime,
+            transfer_reference_suffix: self.flw_transfer_reference_suffix.clone(),
         }
     }
 

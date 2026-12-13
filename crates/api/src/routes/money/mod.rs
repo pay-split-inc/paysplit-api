@@ -1,0 +1,95 @@
+//! Money coming in, and how it's split.
+
+mod salary;
+mod split_rules;
+mod split_runs;
+mod transactions;
+
+use axum::routing::{delete, get, post, put};
+
+use super::Route;
+
+pub(super) fn routes() -> Vec<Route> {
+    vec![
+        Route {
+            method: "get",
+            path: "/v1/salary-account",
+            handler: get(salary::find),
+        },
+        Route {
+            method: "post",
+            path: "/v1/salary-account",
+            handler: post(salary::open),
+        },
+        Route {
+            method: "get",
+            path: "/v1/salary-payments",
+            handler: get(salary::payments),
+        },
+        Route {
+            method: "post",
+            path: "/v1/salary-payments/test",
+            handler: post(salary::test_payment),
+        },
+        Route {
+            method: "post",
+            path: "/v1/split-rules",
+            handler: post(split_rules::create),
+        },
+        Route {
+            method: "get",
+            path: "/v1/split-rules",
+            handler: get(split_rules::list),
+        },
+        Route {
+            method: "get",
+            path: "/v1/split-rules/{id}",
+            handler: get(split_rules::find),
+        },
+        Route {
+            method: "put",
+            path: "/v1/split-rules/{id}",
+            handler: put(split_rules::update),
+        },
+        Route {
+            method: "delete",
+            path: "/v1/split-rules/{id}",
+            handler: delete(split_rules::remove),
+        },
+        Route {
+            method: "post",
+            path: "/v1/split-rules/{id}/activate",
+            handler: post(split_rules::activate),
+        },
+        Route {
+            method: "post",
+            path: "/v1/split-rules/{id}/pause",
+            handler: post(split_rules::pause),
+        },
+        Route {
+            method: "get",
+            path: "/v1/split-runs",
+            handler: get(split_runs::list),
+        },
+        Route {
+            method: "post",
+            path: "/v1/split-runs",
+            handler: post(split_runs::run_now),
+        },
+        Route {
+            method: "get",
+            path: "/v1/split-runs/preview",
+            handler: get(split_runs::preview),
+        },
+        Route {
+            method: "get",
+            path: "/v1/split-runs/{id}",
+            handler: get(split_runs::find),
+        },
+        Route {
+            method: "get",
+            path: "/v1/transactions",
+            handler: get(transactions::list),
+        },
+    ]
+}

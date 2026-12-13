@@ -94,7 +94,7 @@ pub async fn identity(
     let (store, checker) = (&state.verifications, &state.dojah);
 
     let found = submit_number(store, checker, identity.user, id_type, &number).await?;
-    
+
     Ok(Json(body(&state, &found)))
 }
 

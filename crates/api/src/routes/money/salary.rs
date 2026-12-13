@@ -124,6 +124,7 @@ pub async fn test_payment(
     if !state.payments.test_payments {
         return Err(ApiError::NotFound);
     }
+
     let amount = Amount::from_kobo(request.amount_kobo).map_err(|_| {
         let message = "Enter an amount from ₦0.01 to ₦100,000,000,000.";
         ApiError::InvalidFields(vec![FieldError::new(

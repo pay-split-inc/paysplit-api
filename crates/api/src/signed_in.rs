@@ -29,7 +29,7 @@ impl FromRequestParts<AppState> for SignedIn {
         if !state.sessions.is_live(identity).await? {
             return Err(ApiError::Unauthenticated);
         }
-        
+
         Ok(Self(identity))
     }
 }

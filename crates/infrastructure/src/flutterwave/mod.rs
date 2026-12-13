@@ -2,6 +2,7 @@
 
 mod banks;
 mod collections;
+mod transfers;
 
 use std::time::Duration;
 
@@ -19,6 +20,9 @@ pub struct FlutterwaveSettings {
     /// How long the list of banks is fresh. An older one is still used if Flutterwave
     /// can't be reached.
     pub banks_lifetime: Duration,
+    /// Added to every transfer reference we send. In sandbox, `_PMCK` makes a transfer
+    /// succeed without money in the account.
+    pub transfer_reference_suffix: String,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -47,6 +51,7 @@ pub struct Flutterwave {
     redis: ConnectionManager,
     banks_key: String,
     banks_lifetime: Duration,
+    transfer_reference_suffix: String,
 }
 
 impl Flutterwave {
@@ -73,6 +78,7 @@ impl Flutterwave {
             key,
             redis,
             banks_lifetime: settings.banks_lifetime,
+            transfer_reference_suffix: settings.transfer_reference_suffix.clone(),
         })
     }
 

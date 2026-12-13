@@ -9,6 +9,7 @@ pub mod jobs;
 pub mod ledger;
 pub mod lockout;
 pub mod otp;
+pub mod payouts;
 pub mod postgres;
 pub mod rate_limit;
 pub mod redis;

@@ -189,14 +189,14 @@ fn new_account<'a>(holder: &'a AccountHolder, reference: &'a str) -> NewAccount<
 }
 
 /// Flutterwave counts in naira: `2500.5` is ₦2,500.50.
-fn naira(money: Money) -> String {
+pub(super) fn naira(money: Money) -> String {
     let kobo = money.kobo();
     format!("{}.{:02}", kobo / 100, kobo % 100)
 }
 
 /// Read naira exactly, from the digits, never through a float sum. `None` if it isn't
 /// a whole number of kobo.
-fn kobo(naira: &Number) -> Option<Money> {
+pub(super) fn kobo(naira: &Number) -> Option<Money> {
     let text = naira.to_string();
     let (whole, fraction) = text.split_once('.').unwrap_or((&text, ""));
     let fraction = fraction.trim_end_matches('0');
@@ -240,6 +240,7 @@ mod tests {
             secret_key: "test-key".into(),
             timeout: Duration::from_millis(500),
             banks_lifetime: Duration::from_mins(1),
+            transfer_reference_suffix: String::new(),
         };
         Flutterwave::new(&settings, connect_for_tests()).expect("valid")
     }

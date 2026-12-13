@@ -11,9 +11,11 @@ use infrastructure::{
     jobs::{
         self,
         email::{Emailer, add_workers},
+        payouts::PayoutSender,
         salary::PaymentChecker,
     },
     otp::RedisOtpStore,
+    payouts::PostgresPayouts,
     postgres::{self, AppPool, SystemPool},
     redis,
     salary::PostgresSalary,
@@ -57,6 +59,8 @@ async fn run() -> anyhow::Result<()> {
     };
     let mut workers = jobs::Workers::new();
     add_workers(&mut workers, emailer).context("job workers")?;
+    let flutterwave =
+        Flutterwave::new(&config.flutterwave(), redis.clone()).context("invalid FLW_SECRET_KEY")?;
     let checker = PaymentChecker {
         store: PostgresSalary::new(
             db.clone(),
@@ -64,11 +68,16 @@ async fn run() -> anyhow::Result<()> {
             jobs::insert_only(&system).context("job client")?,
             config.payment_wait,
         ),
-        provider: Flutterwave::new(&config.flutterwave(), redis.clone())
-            .context("invalid FLW_SECRET_KEY")?,
+        provider: flutterwave.clone(),
         every: config.payment_check_every,
     };
     jobs::salary::add_workers(&mut workers, checker).context("job workers")?;
+    let sender = PayoutSender {
+        store: PostgresPayouts::new(system.clone()),
+        provider: flutterwave,
+        every: config.payout_check_every,
+    };
+    jobs::payouts::add_workers(&mut workers, sender).context("job workers")?;
     let jobs = jobs::client(&system, workers, &config.jobs()).context("job client")?;
 
     let state = AppState::new(&config, db, system, redis)?;

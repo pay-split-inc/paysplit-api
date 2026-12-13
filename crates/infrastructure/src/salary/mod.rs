@@ -240,7 +240,8 @@ impl SalaryAccounts for PostgresSalary {
 
         // Shared out at once, so the money is never there unsplit for something else to use.
         let started = Started::Salary(payment);
-        splitting::runs::run(&mut tx, user, started, paid.amount, paid.amount).await?;
+        let jobs = &self.jobs;
+        splitting::runs::run(&mut tx, jobs, user, started, paid.amount, paid.amount).await?;
         tx.commit().await.map_err(Unavailable::new)
     }
 

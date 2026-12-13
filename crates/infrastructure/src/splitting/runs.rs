@@ -15,7 +15,10 @@ use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use super::{allocation, columns, destination};
-use crate::ledger;
+use crate::{
+    jobs::{Client, payouts::SendPayout},
+    ledger,
+};
 
 /// What started a split.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,7 +40,8 @@ struct ActiveRule {
 /// Call `one_at_a_time` first, so nothing else spends the salary account meanwhile.
 /// **After an error, roll back.**
 pub(crate) async fn run(
-    tx: &mut Transaction<'_, Postgres>,
+    tx: &mut Transaction<'static, Postgres>,
+    jobs: &Client,
     user: UserId,
     started: Started,
     base: Money,
@@ -84,9 +88,72 @@ pub(crate) async fn run(
             Outcome::InsufficientFunds { .. } | Outcome::TooSmall => None,
         };
         save_step(tx, user, run, position, active, step, moved).await?;
+        if let (Outcome::Allocated(amount), Destination::Beneficiary(beneficiary)) =
+            (step.outcome, step.destination)
+        {
+            let payout = start_payout(tx, user, (run, position), beneficiary.0, amount).await?;
+            let job = jobs
+                .insert(SendPayout { payout_id: payout })
+                .tx(&mut *tx)
+                .await;
+            job.map_err(Unavailable::new)?;
+        }
     }
 
     Ok(Some(RunId(run)))
+}
+
+/// Save the transfer to make, with a copy of the beneficiary's bank details as they are.
+async fn start_payout(
+    tx: &mut Transaction<'_, Postgres>,
+    user: UserId,
+    (run, position): (Uuid, i16),
+    beneficiary: Uuid,
+    amount: Money,
+) -> Result<Uuid, Unavailable> {
+    sqlx::query_scalar(
+        "INSERT INTO payouts (user_id, run_id, position, beneficiary_id, reference, amount_kobo,
+                              bank_code, bank_name, account_number, account_name, narration)
+         SELECT $1, $2, $3, id, 'payout-' || gen_random_uuid(), $4,
+                bank_code, bank_name, account_number, account_name,
+                coalesce(narration, 'PaySplit transfer')
+         FROM beneficiaries WHERE id = $5 AND user_id = $1
+         RETURNING id",
+    )
+    .bind(user.0)
+    .bind(run)
+    .bind(position)
+    .bind(amount.kobo())
+    .bind(beneficiary)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(Unavailable::new)
+}
+
+/// Work out a run's status again from its steps, once a transfer has ended.
+pub(crate) async fn settle(
+    tx: &mut Transaction<'_, Postgres>,
+    run: Uuid,
+) -> Result<(), Unavailable> {
+    let steps: Vec<String> = sqlx::query_scalar("SELECT status FROM split_steps WHERE run_id = $1")
+        .bind(run)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(Unavailable::new)?;
+    let steps = steps.iter().map(|step| StepStatus::parse(step));
+    let steps: Vec<StepStatus> = steps.collect::<Result<_, _>>().map_err(Unavailable::new)?;
+    let status = RunStatus::of(steps);
+    sqlx::query(
+        "UPDATE split_runs
+         SET status = $2, finished_at = CASE WHEN $2 = 'pending' THEN NULL ELSE now() END
+         WHERE id = $1",
+    )
+    .bind(run)
+    .bind(status.as_str())
+    .execute(&mut **tx)
+    .await
+    .map(|_| ())
+    .map_err(Unavailable::new)
 }
 
 fn step_status(step: &Step) -> StepStatus {
@@ -218,9 +285,11 @@ async fn active_rules(
 
 #[cfg(test)]
 mod tests {
+    use application::payouts::Payouts;
     use domain::{
         identity::UserId,
         ledger::{AccountId, AccountKind, Posting, Reference, TransactionKind},
+        payouts::PayoutId,
         salary::PaymentId,
         shared::money::Money,
         splitting::RunId,
@@ -230,16 +299,23 @@ mod tests {
 
     use super::{Started, run};
     use crate::{
+        jobs::{Client, insert_only},
         ledger,
-        postgres::{AppPool, SystemPool, log_in, one_at_a_time},
+        payouts::PostgresPayouts,
+        postgres::{self, AppPool, SystemPool, log_in, one_at_a_time},
     };
 
     fn money(kobo: i64) -> Money {
         Money::from_kobo(kobo).expect("valid")
     }
 
-    /// A user with `kobo` in their salary account.
+    fn jobs(system: &SystemPool) -> Client {
+        insert_only(system).expect("valid")
+    }
+
+    /// A user with `kobo` in their salary account. With River's tables too.
     async fn user_paid(pool: &PgPool, kobo: i64) -> UserId {
+        postgres::migrate(pool).await.expect("migrations");
         let id: Uuid = sqlx::query_scalar(
             "INSERT INTO users (email, first_name, last_name)
              VALUES ($1, 'Ada', 'Obi') RETURNING id",
@@ -359,7 +435,8 @@ mod tests {
         let mut tx = system.pool().begin().await.expect("begun");
         one_at_a_time(&mut tx, user).await.expect("locked");
         let started = Started::Salary(paid);
-        let done = run(&mut tx, user, started, money(kobo), money(kobo)).await;
+        let jobs = jobs(&system);
+        let done = run(&mut tx, &jobs, user, started, money(kobo), money(kobo)).await;
         let done = done.expect("split");
         tx.commit().await.expect("committed");
         done
@@ -403,7 +480,7 @@ mod tests {
         .expect("read")
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = false)]
     async fn a_salary_is_shared_out_and_each_step_is_kept(pool: PgPool) {
         let ada = user_paid(&pool, 100_000).await;
         let (rent, rent_account) = wallet(&pool, ada, "Rent").await;
@@ -484,7 +561,7 @@ mod tests {
         assert_eq!(balance(&pool, ada, spare_account).await, 0);
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = false)]
     async fn without_active_rules_nothing_runs(pool: PgPool) {
         let ada = user_paid(&pool, 100_000).await;
         let (rent, _) = wallet(&pool, ada, "Rent").await;
@@ -505,7 +582,7 @@ mod tests {
         assert_eq!(balance(&pool, ada, salary).await, 100_000);
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = false)]
     async fn a_run_where_nothing_fits_has_failed_and_moves_nothing(pool: PgPool) {
         let ada = user_paid(&pool, 100_000).await;
         let (rent, _) = wallet(&pool, ada, "Rent").await;
@@ -530,7 +607,7 @@ mod tests {
         assert_eq!(balance(&pool, ada, salary).await, 100_000);
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = false)]
     async fn a_payment_is_split_only_once(pool: PgPool) {
         let ada = user_paid(&pool, 100_000).await;
         let (rent, rent_account) = wallet(&pool, ada, "Rent").await;
@@ -549,8 +626,10 @@ mod tests {
 
         let system = SystemPool::for_tests(&pool).await;
         let mut tx = system.pool().begin().await.expect("begun");
+        let jobs = jobs(&system);
         let again = run(
             &mut tx,
+            &jobs,
             ada,
             Started::Salary(paid),
             money(100_000),
@@ -561,7 +640,96 @@ mod tests {
         assert_eq!(balance(&pool, ada, rent_account).await, 30_000);
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    /// Ada's ₦1,000 split: ₦300 to her rent wallet, half to Mum. The payout's id.
+    async fn split_with_a_payout(pool: &PgPool) -> (UserId, PayoutId, RunId) {
+        let ada = user_paid(pool, 100_000).await;
+        let (rent, _) = wallet(pool, ada, "Rent").await;
+        let mum = beneficiary(pool, ada).await;
+        let to_rent = (Some(rent), None);
+        rule(pool, ada, "Rent", to_rent, Takes::Kobo(30_000), 1, "active").await;
+        let to_mum = (None, Some(mum));
+        rule(pool, ada, "Mum", to_mum, Takes::Points(5_000), 2, "active").await;
+        let paid = payment(pool, ada).await;
+        let done = split(pool, ada, paid, 100_000).await.expect("a run");
+
+        let queued: Vec<String> = sqlx::query_scalar(
+            "SELECT args->>'payout_id' FROM river_job WHERE kind = 'send_payout'",
+        )
+        .fetch_all(pool)
+        .await
+        .expect("read");
+        assert_eq!(queued.len(), 1);
+        let payout = PayoutId(queued[0].parse().expect("an id"));
+        (ada, payout, done)
+    }
+
+    async fn statuses(pool: &PgPool, run: RunId) -> (String, Vec<String>) {
+        let (_, status, ..) = run_row(pool, run).await;
+        let steps = steps(pool, run).await;
+        (status, steps.into_iter().map(|step| step.2).collect())
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn a_payout_that_arrives_finishes_the_run(pool: PgPool) {
+        let (ada, payout, done) = split_with_a_payout(&pool).await;
+        let store = PostgresPayouts::new(SystemPool::for_tests(&pool).await);
+
+        let transfer = store.waiting(payout).await.expect("read").expect("waiting");
+        assert_eq!(transfer.amount, money(50_000));
+        assert_eq!(
+            (
+                transfer.bank_code.as_str(),
+                transfer.account_number.as_str()
+            ),
+            ("044", "0690000031")
+        );
+        for _ in 0..2 {
+            store.sent(payout, "7", money(1_075)).await.expect("saved");
+        }
+
+        assert_eq!(
+            statuses(&pool, done).await,
+            ("successful".into(), vec!["allocated".into(), "sent".into()])
+        );
+        assert!(store.waiting(payout).await.expect("read").is_none());
+        let payouts = own(&pool, ada, AccountKind::Payout).await;
+        assert_eq!(balance(&pool, ada, payouts).await, 0);
+        let fees: i64 = sqlx::query_scalar(
+            "SELECT balance_kobo FROM ledger_balances b JOIN ledger_accounts a
+             ON a.id = b.account_id WHERE a.kind = 'fees'",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("read");
+        assert_eq!(fees, 1_075);
+        // Once sent, a late failure changes nothing.
+        store.failed(payout, Some("7")).await.expect("ignored");
+        assert_eq!(balance(&pool, ada, payouts).await, 0);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn a_failed_payout_goes_back_to_the_salary_account(pool: PgPool) {
+        let (ada, payout, done) = split_with_a_payout(&pool).await;
+        let store = PostgresPayouts::new(SystemPool::for_tests(&pool).await);
+        let salary = own(&pool, ada, AccountKind::Salary).await;
+        assert_eq!(balance(&pool, ada, salary).await, 20_000);
+
+        for _ in 0..2 {
+            store.failed(payout, Some("8")).await.expect("saved");
+        }
+        assert_eq!(balance(&pool, ada, salary).await, 70_000);
+        let payouts = own(&pool, ada, AccountKind::Payout).await;
+        assert_eq!(balance(&pool, ada, payouts).await, 0);
+        assert_eq!(
+            statuses(&pool, done).await,
+            (
+                "partially_completed".into(),
+                vec!["allocated".into(), "failed".into()]
+            )
+        );
+    }
+
+    #[sqlx::test(migrations = false)]
     async fn users_see_their_own_runs_and_cannot_write_them(pool: PgPool) {
         let ada = user_paid(&pool, 100_000).await;
         let obi = user_paid(&pool, 100_000).await;

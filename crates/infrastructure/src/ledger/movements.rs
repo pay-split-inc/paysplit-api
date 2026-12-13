@@ -54,8 +54,8 @@ impl Movements for PostgresMovements {
              JOIN ledger_accounts a ON a.id = e.account_id AND a.user_id = t.user_id
              WHERE t.user_id = $1
                AND t.kind IN ('salary_received', 'wallet_allocation', 'payout_started')
-               AND t.created_at >= $2::date AT TIME ZONE 'Africa/Lagos'
-               AND t.created_at < ($3::date + 1) AT TIME ZONE 'Africa/Lagos'
+               AND t.created_at >= $2::date::timestamp AT TIME ZONE 'Africa/Lagos'
+               AND t.created_at < ($3::date + 1)::timestamp AT TIME ZONE 'Africa/Lagos'
              GROUP BY day
              ORDER BY day",
         )
@@ -165,8 +165,8 @@ impl PostgresMovements {
              JOIN ledger_accounts a ON a.id = e.account_id AND a.user_id = t.user_id
              LEFT JOIN wallets w ON w.account_id = a.id
              WHERE t.user_id = $1 AND ($5::uuid IS NULL OR t.id = $5)
-               AND ($2::date IS NULL OR t.created_at >= $2::date AT TIME ZONE 'Africa/Lagos')
-               AND ($3::date IS NULL OR t.created_at < ($3::date + 1) AT TIME ZONE 'Africa/Lagos')
+               AND ($2::date IS NULL OR t.created_at >= $2::date::timestamp AT TIME ZONE 'Africa/Lagos')
+               AND ($3::date IS NULL OR t.created_at < ($3::date + 1)::timestamp AT TIME ZONE 'Africa/Lagos')
              GROUP BY t.id
              ORDER BY t.created_at DESC, t.id DESC
              LIMIT $4",
@@ -191,5 +191,70 @@ impl PostgresMovements {
             })
         };
         rows.into_iter().map(movement).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use application::ledger::Movements;
+    use domain::identity::UserId;
+    use sqlx::PgPool;
+    use time::{Date, Month};
+    use uuid::Uuid;
+
+    use super::PostgresMovements;
+    use crate::postgres::{AppPool, log_in};
+
+    fn day(month: Month, day: u8) -> Date {
+        Date::from_calendar_date(2026, month, day).expect("a date")
+    }
+
+    /// A salary that arrived at 23:30 UTC on 13 December: 00:30 on the 14th in Lagos.
+    async fn paid_after_midnight_in_lagos(pool: &PgPool) -> UserId {
+        let user: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (email, first_name, last_name) VALUES ('ada@x.com', 'Ada', 'Obi')
+             RETURNING id",
+        )
+        .fetch_one(pool)
+        .await
+        .expect("added");
+        sqlx::query(
+            "WITH salary AS (INSERT INTO ledger_accounts (kind, user_id)
+                             VALUES ('salary', $1) RETURNING id),
+                  t AS (INSERT INTO ledger_transactions
+                            (user_id, kind, reference, entry_count, created_at)
+                        VALUES ($1, 'salary_received', 'salary:test', 2,
+                                '2026-12-13 23:30:00+00') RETURNING id)
+             INSERT INTO ledger_entries (transaction_id, account_id, side, amount_kobo)
+             SELECT t.id, salary.id, 'credit', 100 FROM t, salary
+             UNION ALL
+             SELECT t.id, a.id, 'debit', 100 FROM t, ledger_accounts a WHERE a.kind = 'provider'",
+        )
+        .bind(user)
+        .execute(pool)
+        .await
+        .expect("paid");
+        UserId(user)
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn days_are_nigerian_days(pool: PgPool) {
+        let ada = paid_after_midnight_in_lagos(&pool).await;
+        let movements = PostgresMovements(AppPool::new(log_in(&pool, "paysplit_app").await));
+
+        let flows = movements.daily(ada, day(Month::December, 14), day(Month::December, 14));
+        let flows = flows.await.expect("read");
+        assert_eq!(flows.len(), 1);
+        assert_eq!(
+            (flows[0].day, flows[0].received.kobo()),
+            (day(Month::December, 14), 100)
+        );
+        let before = movements.daily(ada, day(Month::December, 13), day(Month::December, 13));
+        assert_eq!(before.await.expect("read"), []);
+
+        let on_14th = movements.statement(ada, Some(day(Month::December, 14)), None);
+        assert_eq!(on_14th.await.expect("read").len(), 1);
+        let to_13th = movements.statement(ada, None, Some(day(Month::December, 13)));
+        assert_eq!(to_13th.await.expect("read"), []);
     }
 }

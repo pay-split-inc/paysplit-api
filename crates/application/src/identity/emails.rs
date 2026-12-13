@@ -88,3 +88,35 @@ pub async fn send_account_exists(
     };
     mailer.send(&message).await
 }
+
+/// Email a code for choosing a new password. Only an active account gets one.
+pub async fn send_password_reset_code(
+    contacts: &impl Contacts,
+    otps: &impl OtpStore,
+    mailer: &impl Mailer,
+    user: UserId,
+    lifetime: Duration,
+) -> Result<(), Unavailable> {
+    let Some(contact) = contacts.find(user).await? else {
+        return Ok(());
+    };
+    if contact.status != UserStatus::Active {
+        return Ok(());
+    }
+
+    let code = otps.issue(OtpPurpose::ResetPassword, user).await?;
+    let html = format!(
+        "<p>Your code for choosing a new PaySplit password is:</p>\
+         <p style=\"font-size:28px;letter-spacing:6px\"><strong>{}</strong></p>\
+         <p>It works for {} minutes. Never share it: we'll never ask you for it.</p>\
+         <p>If you didn't ask for it, ignore this email: your password stays the same.</p>",
+        code.expose_secret(),
+        lifetime.as_secs().div_ceil(60),
+    );
+    let message = EmailMessage {
+        to: contact.email,
+        subject: "Reset your PaySplit password",
+        html: html.into(),
+    };
+    mailer.send(&message).await
+}

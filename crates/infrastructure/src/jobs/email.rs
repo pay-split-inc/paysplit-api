@@ -29,6 +29,14 @@ pub struct SendAccountExists {
     pub user_id: Uuid,
 }
 
+/// Make a code for choosing a new password, and email it. Six attempts take about a
+/// quarter of an hour.
+#[derive(Clone, Debug, Deserialize, JobArgs, Serialize)]
+#[river(kind = "send_password_reset_code", max_attempts = 6)]
+pub struct SendPasswordResetCode {
+    pub user_id: Uuid,
+}
+
 /// What sending an email takes.
 #[derive(Debug)]
 pub struct Emailer<Otp, Mailer> {
@@ -62,6 +70,21 @@ where
         }
     })?;
 
+    let shared = Arc::clone(&emailer);
+    workers.add_fn(move |_: WorkContext, job: Job<SendPasswordResetCode>| {
+        let emailer = Arc::clone(&shared);
+        async move {
+            let sent = emails::send_password_reset_code(
+                &emailer.contacts,
+                &emailer.otps,
+                &emailer.mailer,
+                UserId(job.args.user_id),
+                emailer.code_lifetime,
+            );
+            finish("send_password_reset_code", sent.await)
+        }
+    })?;
+
     workers.add_fn(move |_: WorkContext, job: Job<SendAccountExists>| {
         let emailer = Arc::clone(&emailer);
         async move {
@@ -83,14 +106,17 @@ fn finish(kind: &str, result: Result<(), Unavailable>) -> Result<WorkOutcome, Un
 
 #[cfg(test)]
 mod tests {
-    use application::identity::otp::{OtpPurpose::VerifyEmail, OtpStore};
+    use application::identity::otp::{
+        OtpPurpose::{ResetPassword, VerifyEmail},
+        OtpStore,
+    };
     use secrecy::SecretString;
     use serde_json::Value;
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
 
     use super::{
-        Duration, Emailer, JobArgs, PostgresContacts, SendAccountExists, SendVerificationCode,
-        UserId, Uuid, Workers, add_workers,
+        Duration, Emailer, JobArgs, PostgresContacts, SendAccountExists, SendPasswordResetCode,
+        SendVerificationCode, UserId, Uuid, Workers, add_workers,
     };
     use crate::{
         email::{Brevo, BrevoSettings},
@@ -206,6 +232,44 @@ mod tests {
 
         assert_eq!(state, "completed");
         assert_eq!(emails[0]["subject"], "You already have a PaySplit account");
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn an_active_user_is_emailed_a_code_for_a_new_password(pool: PgPool) {
+        let user_id = add_user(&pool, ACTIVE).await;
+        let (state, emails) =
+            run(&pool, &brevo(201).await, SendPasswordResetCode { user_id }).await;
+
+        assert_eq!(state, "completed");
+        assert_eq!(emails[0]["subject"], "Reset your PaySplit password");
+        let html = emails[0]["htmlContent"].as_str().expect("text");
+        let (_, rest) = html.split_once("<strong>").expect("a code");
+        // A code for a new password can't verify an email, and the other way round.
+        let user = UserId(user_id);
+        assert!(
+            !otps()
+                .verify(VerifyEmail, user, &rest[..6])
+                .await
+                .expect("checked")
+        );
+        let right = otps().verify(ResetPassword, user, &rest[..6]).await;
+        assert!(right.expect("checked"), "{html}");
+
+        // Nobody waiting to verify their email gets one.
+        let pending: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (email, first_name, last_name, status)
+             VALUES ('obi@x.com', 'Obi', 'Ada', 'pending') RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("added");
+        sqlx::query("DELETE FROM river_job")
+            .execute(&pool)
+            .await
+            .expect("cleared");
+        let brevo = brevo(201).await;
+        let sent = run(&pool, &brevo, SendPasswordResetCode { user_id: pending }).await;
+        assert_eq!(sent, ("completed".to_owned(), vec![]));
     }
 
     #[sqlx::test(migrations = false)]

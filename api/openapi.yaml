@@ -187,6 +187,83 @@ paths:
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/auth/forgot-password:
+    post:
+      operationId: forgotPassword
+      tags: [auth]
+      summary: Email a code to choose a new password
+      description: |
+        Emails a 6-digit code if the address has an active account. Any earlier code stops
+        working. The answer is the same for every address, so nobody can use this to learn
+        who has an account.
+
+        One a minute per address, unless the server is set differently. Also counts towards
+        the limits on signing up.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResendCode" }
+            example:
+              email: ada@example.com
+      responses:
+        "202":
+          description: Accepted. If the address has an account, a code is on its way.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties:
+                  status: { type: string, const: check_email }
+        "400": { $ref: "#/components/responses/InvalidBody" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/InvalidFields" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/auth/reset-password:
+    post:
+      operationId: resetPassword
+      tags: [auth]
+      summary: Choose a new password with the emailed code
+      description: |
+        Sets a new password, following the same rules as signing up. Every session is
+        ended, so anyone still signed in, on any device, must log in again with the new
+        password.
+
+        `incorrect_details` never says whether the code was wrong or the address has no
+        account. Wrong codes count towards the same lock as wrong passwords, and a code
+        works for only a few tries.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResetPassword" }
+            example:
+              email: ada@example.com
+              code: "123456"
+              password: a-new-long-password
+      responses:
+        "200":
+          description: The password is changed. Log in with it.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties:
+                  status: { type: string, const: password_reset }
+        "400": { $ref: "#/components/responses/InvalidBody" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/InvalidFieldsOrDetails" }
+        "429": { $ref: "#/components/responses/RateLimitedOrLocked" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/auth/login:
     post:
       operationId: logIn
@@ -2009,6 +2086,21 @@ components:
               link: { type: string, description: "Where in the app to see more, such as /transactions." }
               read_at: { type: [string, "null"], format: date-time }
               created_at: { type: string, format: date-time }
+    ResetPassword:
+      type: object
+      additionalProperties: false
+      required: [email, code, password]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        code: { type: string, pattern: "^[0-9]{6}$", description: The 6 digits from the email. }
+        password:
+          type: string
+          format: password
+          writeOnly: true
+          maxLength: 128
+          description: |
+            The new one. Same rules as signing up: at least 12 characters unless the server
+            is set differently, and not the email's name or a common password.
     Contact:
       type: object
       additionalProperties: false

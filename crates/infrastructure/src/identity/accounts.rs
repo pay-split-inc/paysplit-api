@@ -3,6 +3,7 @@ use application::{
     identity::{
         Caller,
         credentials::{Credentials, Registered},
+        password_reset::PasswordResets,
         sign_up::{Accounts, NewAccount, PasswordHash},
         verify_email::Verifications,
     },
@@ -15,7 +16,7 @@ use super::events::{Actor, Event};
 use crate::{
     jobs::{
         Client,
-        email::{SendAccountExists, SendVerificationCode},
+        email::{SendAccountExists, SendPasswordResetCode, SendVerificationCode},
     },
     postgres::SystemPool,
 };
@@ -204,6 +205,85 @@ impl Verifications for PostgresAccounts {
             job.map_err(Unavailable::new)?;
         }
         Ok(())
+    }
+}
+
+impl PasswordResets for PostgresAccounts {
+    async fn request(&self, email: &Email, caller: &Caller) -> Result<(), Unavailable> {
+        let user: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM users WHERE email = $1 AND status = 'active'")
+                .bind(email.as_str())
+                .fetch_optional(self.pool.pool())
+                .await
+                .map_err(Unavailable::new)?;
+        let Some(user_id) = user else {
+            return Ok(());
+        };
+
+        // The job and its record: both or neither.
+        let mut tx = riverqueue::database::begin_postgres(self.pool.pool())
+            .await
+            .map_err(Unavailable::new)?;
+        let event = Event {
+            subject: Some(UserId(user_id)),
+            email: Some(email),
+            caller: Some(caller),
+            ..Event::success("password_reset_requested", Actor::Anonymous)
+        };
+        event.record(&mut tx).await.map_err(Unavailable::new)?;
+        let job = self
+            .jobs
+            .insert(SendPasswordResetCode { user_id })
+            .tx(&mut tx)
+            .await;
+        job.map_err(Unavailable::new)?;
+        tx.commit().await.map_err(Unavailable::new)
+    }
+
+    async fn active_user(&self, email: &Email) -> Result<Option<UserId>, Unavailable> {
+        sqlx::query_scalar("SELECT id FROM users WHERE email = $1 AND status = 'active'")
+            .bind(email.as_str())
+            .fetch_optional(self.pool.pool())
+            .await
+            .map(|user: Option<Uuid>| user.map(UserId))
+            .map_err(Unavailable::new)
+    }
+
+    async fn reset(
+        &self,
+        user: UserId,
+        email: &Email,
+        password: &PasswordHash,
+        caller: &Caller,
+    ) -> Result<(), Unavailable> {
+        let mut tx = self.pool.pool().begin().await.map_err(Unavailable::new)?;
+        sqlx::query(
+            "UPDATE user_credentials SET password_hash = $2, changed_at = now()
+             WHERE user_id = $1",
+        )
+        .bind(user.0)
+        .bind(password.0.expose_secret())
+        .execute(&mut *tx)
+        .await
+        .map_err(Unavailable::new)?;
+        // Anyone signed in with the old password, perhaps the person it was stolen by, is
+        // signed out. An ended session stops its tokens working.
+        sqlx::query(
+            "UPDATE sessions SET revoked_at = now(), revoked_reason = 'password_reset'
+             WHERE user_id = $1 AND revoked_at IS NULL",
+        )
+        .bind(user.0)
+        .execute(&mut *tx)
+        .await
+        .map_err(Unavailable::new)?;
+        let event = Event {
+            subject: Some(user),
+            email: Some(email),
+            caller: Some(caller),
+            ..Event::success("password_reset_completed", Actor::Anonymous)
+        };
+        event.record(&mut tx).await.map_err(Unavailable::new)?;
+        tx.commit().await.map_err(Unavailable::new)
     }
 }
 

@@ -7,6 +7,7 @@ use uuid::Uuid;
 pub mod credentials;
 pub mod emails;
 pub mod otp;
+pub mod password_reset;
 pub mod profile;
 pub mod sessions;
 pub mod sign_up;

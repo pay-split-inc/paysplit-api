@@ -1,8 +1,10 @@
 pub mod cookie;
+pub mod forgot_password;
 pub mod log_in;
 pub mod log_out;
 pub mod refresh;
 pub mod resend_code;
+pub mod reset_password;
 pub mod sign_up;
 pub mod verify_email;
 
@@ -32,6 +34,9 @@ impl Outcome {
         status: "check_email",
     };
     const VERIFIED: Self = Self { status: "verified" };
+    const PASSWORD_RESET: Self = Self {
+        status: "password_reset",
+    };
 }
 
 /// What a client sends back to us, as `Authorization: Bearer ...`.
@@ -95,6 +100,16 @@ pub(super) fn routes() -> Vec<super::Route> {
             method: "post",
             path: "/v1/auth/resend-code",
             handler: post(resend_code::resend_code),
+        },
+        super::Route {
+            method: "post",
+            path: "/v1/auth/forgot-password",
+            handler: post(forgot_password::forgot_password),
+        },
+        super::Route {
+            method: "post",
+            path: "/v1/auth/reset-password",
+            handler: post(reset_password::reset_password),
         },
         super::Route {
             method: "post",

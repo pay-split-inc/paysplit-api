@@ -23,6 +23,8 @@ const ONE: &str = "/v1/split-runs/{id}";
 const PREVIEW: &str = "/v1/split-runs/preview";
 const WITHDRAW: &str = "/v1/wallets/{id}/withdraw";
 const ONE_TX: &str = "/v1/transactions/{id}";
+const PAY_DAY: &str = "/v1/salary-account/pay-day";
+const HISTORY: &str = "/v1/split-rules/{id}/history";
 
 async fn created(user: &User, path: &str, body: &Value) -> String {
     let (status, body) = user.call("POST", path, "", Some(body)).await;
@@ -461,4 +463,184 @@ async fn a_transaction_opens_as_a_receipt(pool: PgPool) {
         .call("GET", ONE_TX, &id("wallet_allocation"), None)
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_pay_day_shows_when_the_next_salary_is_expected(pool: PgPool) {
+    postgres::migrate(&pool).await.expect("migrations");
+    let app = app(pool.clone());
+    let ada = User::new(&app, &pool).await;
+    let day = |day: Value| json!({ "day": day });
+
+    let (status, _) = ada.call("PUT", PAY_DAY, "", Some(&day(json!(25)))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    approve_kyc(&pool).await;
+    salary_arrives(&pool).await;
+    let (_, account) = ada.call("GET", "/v1/salary-account", "", None).await;
+    assert_eq!(
+        (&account["expected_pay_day"], &account["next_pay_date"]),
+        (&Value::Null, &Value::Null)
+    );
+
+    check_request("put", PAY_DAY, &day(json!(25)));
+    let (status, account) = ada.call("PUT", PAY_DAY, "", Some(&day(json!(25)))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(account["expected_pay_day"], 25);
+    let next = account["next_pay_date"].as_str().expect("a date");
+    assert!(next.len() == 10 && next.ends_with("-25"), "{next}");
+
+    for bad in [json!(0), json!(32)] {
+        let (status, _) = ada.call("PUT", PAY_DAY, "", Some(&day(bad))).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let (status, account) = ada.call("PUT", PAY_DAY, "", Some(&day(Value::Null))).await;
+    assert_eq!(
+        (status, &account["expected_pay_day"]),
+        (StatusCode::OK, &Value::Null)
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_chart_gets_each_days_flows(pool: PgPool) {
+    postgres::migrate(&pool).await.expect("migrations");
+    let app = app(pool.clone());
+    let ada = User::new(&app, &pool).await;
+    approve_kyc(&pool).await;
+    wallet_rule(&ada, "Rent", 30_000, 1).await;
+    salary_arrives(&pool).await;
+
+    let (status, flow) = ada
+        .call(
+            "GET",
+            "/v1/cash-flow?from=2000-01-01&to=2000-12-31",
+            "",
+            None,
+        )
+        .await;
+    assert_eq!((status, flow), (StatusCode::OK, json!({ "days": [] })));
+
+    let today: String =
+        sqlx::query_scalar("SELECT ((now() AT TIME ZONE 'Africa/Lagos')::date)::text")
+            .fetch_one(&pool)
+            .await
+            .expect("today");
+    let (status, flow) = ada
+        .call(
+            "GET",
+            &format!("/v1/cash-flow?from={today}&to={today}"),
+            "",
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        flow["days"],
+        json!([{ "date": today, "received_kobo": 250_000, "to_wallets_kobo": 30_000,
+                 "to_beneficiaries_kobo": 0 }])
+    );
+
+    for bad in [
+        "",
+        "?from=2026-01-01",
+        "?from=2025-01-01&to=2026-12-31",
+        "?from=x&to=y",
+    ] {
+        let (status, _) = ada
+            .call("GET", &format!("/v1/cash-flow{bad}"), "", None)
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_rule_keeps_its_history_after_it_is_deleted(pool: PgPool) {
+    postgres::migrate(&pool).await.expect("migrations");
+    let app = app(pool.clone());
+    let ada = User::new(&app, &pool).await;
+    approve_kyc(&pool).await;
+    let rent = wallet_rule(&ada, "Rent", 30_000, 1).await;
+    let trips = wallet_rule(&ada, "Trips", 900_000, 2).await;
+    salary_arrives(&pool).await;
+
+    let (status, body) = ada.call("GET", HISTORY, &trips, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let step = &body["steps"][0];
+    assert_eq!(
+        (
+            &step["status"],
+            &step["amount_kobo"],
+            &step["available_kobo"],
+            &step["trigger"]
+        ),
+        (
+            &json!("insufficient_funds"),
+            &json!(0),
+            &json!(220_000),
+            &json!("salary")
+        )
+    );
+
+    ada.call("POST", "/v1/split-rules/{id}/pause", &rent, None)
+        .await;
+    let (status, _) = ada
+        .call("DELETE", "/v1/split-rules/{id}", &rent, None)
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, body) = ada.call("GET", HISTORY, &rent, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["steps"][0]["amount_kobo"], 30_000);
+
+    let obi = User::new(&app, &pool).await;
+    let (status, _) = obi.call("GET", HISTORY, &rent, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_split_leaves_a_notification_and_an_email_to_send(pool: PgPool) {
+    postgres::migrate(&pool).await.expect("migrations");
+    let app = app(pool.clone());
+    let ada = User::new(&app, &pool).await;
+    approve_kyc(&pool).await;
+    wallet_rule(&ada, "Rent", 30_000, 1).await;
+    wallet_rule(&ada, "=Trips", 900_000, 2).await;
+    salary_arrives(&pool).await;
+
+    let (status, inbox) = ada.call("GET", "/v1/notifications", "", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(inbox["unread_count"], 1);
+    let note = &inbox["notifications"][0];
+    assert_eq!(
+        (&note["kind"], &note["title"]),
+        (&json!("salary_split"), &json!("Your salary was split"))
+    );
+    let body = note["body"].as_str().expect("text");
+    assert!(body.starts_with("₦2,500.00 arrived"), "{body}");
+    assert!(body.ends_with("Skipped: =Trips."), "{body}");
+
+    // The email names nothing the user typed.
+    let email: String = sqlx::query_scalar("SELECT email_body FROM notifications")
+        .fetch_one(&pool)
+        .await
+        .expect("one");
+    assert!(
+        email.ends_with("1 rule was skipped.") && !email.contains("Trips"),
+        "{email}"
+    );
+    let jobs: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM river_job WHERE kind = 'send_notification_email'")
+            .fetch_one(&pool)
+            .await
+            .expect("counted");
+    assert_eq!(jobs, 1);
+
+    for _ in 0..2 {
+        let (status, _) = ada.call("POST", "/v1/notifications/read", "", None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+    let (_, inbox) = ada.call("GET", "/v1/notifications", "", None).await;
+    assert_eq!(inbox["unread_count"], 0);
+    let obi = User::new(&app, &pool).await;
+    let (_, theirs) = obi.call("GET", "/v1/notifications", "", None).await;
+    assert_eq!(theirs, json!({ "unread_count": 0, "notifications": [] }));
 }

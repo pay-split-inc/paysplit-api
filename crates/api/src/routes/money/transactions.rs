@@ -1,4 +1,4 @@
-use application::ledger::{Movement, MovementDetail, Movements};
+use application::ledger::{DayFlow, Movement, MovementDetail, Movements};
 use axum::{
     Json,
     extract::{RawQuery, State},
@@ -201,6 +201,58 @@ fn range(query: Option<&str>) -> Result<(Option<Date>, Option<Date>), ApiError> 
 fn invalid_day(name: &str) -> ApiError {
     let field = if name == "from" { "from" } else { "to" };
     invalid(field, "Enter a day such as 2026-12-01.")
+}
+
+#[derive(Debug, Serialize)]
+pub struct DayBody {
+    date: String,
+    received_kobo: i64,
+    to_wallets_kobo: i64,
+    to_beneficiaries_kobo: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CashFlowBody {
+    days: Vec<DayBody>,
+}
+
+impl From<DayFlow> for DayBody {
+    fn from(flow: DayFlow) -> Self {
+        Self {
+            date: flow.day.to_string(),
+            received_kobo: flow.received.kobo(),
+            to_wallets_kobo: flow.to_wallets.kobo(),
+            to_beneficiaries_kobo: flow.to_beneficiaries.kobo(),
+        }
+    }
+}
+
+/// The longest range the chart may ask for.
+const LONGEST: i64 = 366;
+
+/// `GET /v1/cash-flow`
+pub async fn cash_flow(
+    SignedIn(identity): SignedIn,
+    State(state): State<AppState>,
+    RawQuery(query): RawQuery,
+) -> Result<Json<CashFlowBody>, ApiError> {
+    let (from, to) = range(query.as_deref())?;
+    let from = from.ok_or_else(|| missing("from"))?;
+    let to = to.ok_or_else(|| missing("to"))?;
+    if (to - from).whole_days() >= LONGEST {
+        return Err(invalid("to", "Choose at most 366 days."));
+    }
+    let days = state.movements.daily(identity.user, from, to).await?;
+    let days = days.into_iter().map(DayBody::from).collect();
+    Ok(Json(CashFlowBody { days }))
+}
+
+fn missing(field: &'static str) -> ApiError {
+    ApiError::InvalidFields(vec![FieldError::new(
+        field,
+        FieldCode::Required,
+        "Choose a day.",
+    )])
 }
 
 /// `GET /v1/transactions/export`

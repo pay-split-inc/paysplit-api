@@ -187,6 +187,8 @@ impl User {
             return (StatusCode::NO_CONTENT, Value::Null);
         }
         let (status, body) = read(response).await;
+        // The spec names the path without its query string.
+        let path = path.split('?').next().unwrap_or(path);
         check_response(&method.to_lowercase(), path, status, &body);
         (status, body)
     }

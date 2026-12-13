@@ -1,8 +1,10 @@
-use application::splitting::runs::{Preview, RunNow, RunNowError, SplitRun, SplitRuns, SplitStep};
+use application::splitting::runs::{
+    Preview, RuleStep, RunNow, RunNowError, SplitRun, SplitRuns, SplitStep,
+};
 use axum::{Json, extract::State, http::StatusCode};
 use domain::{
     shared::money::Money,
-    splitting::{Destination, RunId, StepStatus},
+    splitting::{Destination, RuleId, RunId, StepStatus},
 };
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -100,11 +102,6 @@ impl From<SplitStep> for StepBody {
             Destination::Wallet(id) => ("wallet", id.0),
             Destination::Beneficiary(id) => ("beneficiary", id.0),
         };
-        // What left the salary account for it, and is still out of it.
-        let moved = matches!(
-            step.status,
-            StepStatus::Allocated | StepStatus::Pending | StepStatus::Sent
-        );
         Self {
             rule_id: step.rule.0,
             rule_name: step.rule_name,
@@ -115,7 +112,7 @@ impl From<SplitStep> for StepBody {
                 name: step.destination_name,
             },
             requested_kobo: step.requested.kobo(),
-            amount_kobo: if moved { step.requested.kobo() } else { 0 },
+            amount_kobo: moved(step.status, step.requested),
             available_kobo: step.available.map(Money::kobo),
             status: step.status.as_str(),
         }
@@ -198,4 +195,59 @@ pub async fn run_now(
         steps: steps.into_iter().map(StepBody::from).collect(),
     };
     Ok((StatusCode::CREATED, Json(detail)))
+}
+
+#[derive(Debug, Serialize)]
+struct RuleStepBody {
+    run_id: Uuid,
+    trigger: &'static str,
+    #[serde(with = "time::serde::rfc3339")]
+    created_at: OffsetDateTime,
+    requested_kobo: i64,
+    amount_kobo: i64,
+    available_kobo: Option<i64>,
+    status: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RuleHistoryBody {
+    steps: Vec<RuleStepBody>,
+}
+
+/// What left the salary account for a step, and is still out of it.
+fn moved(status: StepStatus, requested: Money) -> i64 {
+    let out = matches!(
+        status,
+        StepStatus::Allocated | StepStatus::Pending | StepStatus::Sent
+    );
+    if out { requested.kobo() } else { 0 }
+}
+
+impl From<RuleStep> for RuleStepBody {
+    fn from(step: RuleStep) -> Self {
+        Self {
+            run_id: step.run.0,
+            trigger: step.trigger.as_str(),
+            created_at: step.at,
+            requested_kobo: step.requested.kobo(),
+            amount_kobo: moved(step.status, step.requested),
+            available_kobo: step.available.map(Money::kobo),
+            status: step.status.as_str(),
+        }
+    }
+}
+
+/// `GET /v1/split-rules/{id}/history`
+pub async fn rule_history(
+    SignedIn(identity): SignedIn,
+    PathId(id): PathId,
+    State(state): State<AppState>,
+) -> Result<Json<RuleHistoryBody>, ApiError> {
+    let found = state
+        .split_runs
+        .rule_history(identity.user, RuleId(id))
+        .await?;
+    let steps = found.ok_or(ApiError::NotFound)?;
+    let steps = steps.into_iter().map(RuleStepBody::from).collect();
+    Ok(Json(RuleHistoryBody { steps }))
 }

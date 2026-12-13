@@ -31,6 +31,8 @@ tags:
       as it arrives. Each run keeps a copy of what its rules said at the time.
   - name: transactions
     description: Every movement of your money, from the ledger.
+  - name: notifications
+    description: Alerts about your money, also emailed to you once.
   - name: verification
     description: |
       KYC, for Nigeria: a BVN or NIN, then a selfie. Money can't move until it's approved.
@@ -837,6 +839,32 @@ paths:
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/split-rules/{id}/history:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The rule's id.
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getSplitRuleHistory
+      tags: [split rules]
+      summary: A rule's past splits
+      description: |
+        The rule's part in each of its latest 50 splits, newest first. Still there after the
+        rule is deleted, so its history is never lost.
+      security: [{ accessToken: [] }]
+      responses:
+        "200":
+          description: The rule's history.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RuleHistory" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/split-rules/{id}/pause:
     parameters:
       - name: id
@@ -1073,6 +1101,75 @@ paths:
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/cash-flow:
+    get:
+      operationId: getCashFlow
+      tags: [transactions]
+      summary: Money in and out, day by day
+      description: |
+        For the dashboard's chart: for each day in Nigeria (West Africa Time) with any
+        activity, what salary arrived, what went to your wallets and what was sent to
+        beneficiaries. Days with nothing are left out. Both days are included, and the
+        range can be at most 366 days.
+      security: [{ accessToken: [] }]
+      parameters:
+        - name: from
+          in: query
+          required: true
+          description: The first day, such as `2026-07-01`.
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          required: true
+          description: The last day, such as `2026-12-31`. Not before `from`.
+          schema: { type: string, format: date }
+      responses:
+        "200":
+          description: The days with activity, oldest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CashFlow" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "422": { $ref: "#/components/responses/InvalidFields" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/notifications:
+    get:
+      operationId: listNotifications
+      tags: [notifications]
+      summary: Your notifications
+      description: |
+        The latest 30, newest first, and how many you haven't read. You get one when a
+        salary arrives or is split, when Run now finishes, and when a transfer arrives or
+        fails. Each is also emailed to you once; emails never repeat names you typed, only
+        amounts.
+      security: [{ accessToken: [] }]
+      responses:
+        "200":
+          description: Your notifications.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Notifications" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/notifications/read:
+    post:
+      operationId: readNotifications
+      tags: [notifications]
+      summary: Mark them all read
+      description: |
+        Marks every unread notification read. Doing it again changes nothing.
+      security: [{ accessToken: [] }]
+      responses:
+        "204":
+          description: Done.
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/verification:
     get:
       operationId: getVerification
@@ -1223,6 +1320,40 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/salary-account/pay-day:
+    put:
+      operationId: setPayDay
+      tags: [salary]
+      summary: Set the day you expect your salary
+      description: |
+        Shown as the expected next split run. It doesn't start anything: a split runs when
+        money actually arrives.
+      security: [{ accessToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PayDay" }
+            example:
+              day: 25
+      responses:
+        "200":
+          description: Saved. The account as it is now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SalaryAccount" }
+        "400": { $ref: "#/components/responses/InvalidBody" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404":
+          description: "Open your salary account first. Code: `not_found`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/InvalidFields" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /v1/salary-payments:
@@ -1816,6 +1947,68 @@ components:
         provider_reference:
           type: [string, "null"]
           description: The payment provider's reference, when it went through them.
+    CashFlow:
+      type: object
+      additionalProperties: false
+      required: [days]
+      properties:
+        days:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [date, received_kobo, to_wallets_kobo, to_beneficiaries_kobo]
+            properties:
+              date: { type: string, format: date }
+              received_kobo: { type: integer, minimum: 0 }
+              to_wallets_kobo: { type: integer, minimum: 0 }
+              to_beneficiaries_kobo: { type: integer, minimum: 0 }
+    RuleHistory:
+      type: object
+      additionalProperties: false
+      required: [steps]
+      properties:
+        steps:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [run_id, trigger, created_at, requested_kobo, amount_kobo, available_kobo, status]
+            properties:
+              run_id: { type: string, format: uuid }
+              trigger: { type: string, enum: [salary, manual] }
+              created_at: { type: string, format: date-time }
+              requested_kobo: { type: integer, minimum: 0 }
+              amount_kobo:
+                type: integer
+                minimum: 0
+                description: What left the salary account for it. Zero when skipped or failed.
+              available_kobo: { type: [integer, "null"], minimum: 0 }
+              status:
+                type: string
+                enum: [allocated, pending, sent, failed, insufficient_funds, too_small]
+    Notifications:
+      type: object
+      additionalProperties: false
+      required: [unread_count, notifications]
+      properties:
+        unread_count: { type: integer, minimum: 0 }
+        notifications:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, kind, title, body, link, read_at, created_at]
+            properties:
+              id: { type: string, format: uuid }
+              kind:
+                type: string
+                enum: [salary_received, salary_split, split_run, transfer_sent, transfer_failed]
+              title: { type: string }
+              body: { type: string }
+              link: { type: string, description: "Where in the app to see more, such as /transactions." }
+              read_at: { type: [string, "null"], format: date-time }
+              created_at: { type: string, format: date-time }
     Contact:
       type: object
       additionalProperties: false
@@ -1852,12 +2045,34 @@ components:
     SalaryAccount:
       type: object
       additionalProperties: false
-      required: [account_number, bank_name, balance_kobo, created_at]
+      required:
+        [account_number, bank_name, balance_kobo, created_at, expected_pay_day, next_pay_date]
       properties:
         account_number: { type: string, pattern: "^[0-9]{10}$" }
         bank_name: { type: string }
         balance_kobo: { type: integer, minimum: 0, description: "Received, and not yet split." }
         created_at: { type: string, format: date-time }
+        expected_pay_day:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 31
+          description: The day of the month you expect your salary. Null until you set it.
+        next_pay_date:
+          type: [string, "null"]
+          format: date
+          description: |
+            When that day next comes, from today in Nigeria. In a short month the 31st is
+            its last day. Only a guide: a split runs when money actually arrives.
+    PayDay:
+      type: object
+      additionalProperties: false
+      required: [day]
+      properties:
+        day:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 31
+          description: The day of the month, or null to clear it.
     OpenSalaryAccount:
       type: object
       additionalProperties: false

@@ -4,11 +4,12 @@ use application::Unavailable;
 use domain::{
     identity::UserId,
     ledger::{AccountId, AccountKind, Posting, Reference, TransactionKind},
+    notifications::NotificationKind,
     salary::PaymentId,
     shared::money::Money,
     splitting::{
         Destination, Priority, RuleId, RuleStatus, RunId, RunStatus, StepStatus, Trigger,
-        engine::{self, Outcome, SplitRule, Step},
+        engine::{self, Outcome, Plan, SplitRule, Step},
     },
 };
 use sqlx::{Postgres, Transaction};
@@ -18,6 +19,7 @@ use super::{allocation, columns, destination};
 use crate::{
     jobs::{Client, payouts::SendPayout},
     ledger,
+    notifications::{Note, naira, notify},
 };
 
 /// What started a split.
@@ -105,6 +107,13 @@ pub(crate) async fn run(
         }
     }
 
+    notify(
+        tx,
+        jobs,
+        user,
+        split_note(started, available, &plan, &rules),
+    )
+    .await?;
     Ok(Some(RunId(run)))
 }
 
@@ -159,6 +168,62 @@ pub(crate) async fn settle(
     .await
     .map(|_| ())
     .map_err(Unavailable::new)
+}
+
+/// What the user is told about a split. The email leaves out the names they typed.
+fn split_note(started: Started, available: Money, plan: &Plan, rules: &[ActiveRule]) -> Note {
+    let (mut wallets, mut beneficiaries) = (0, 0);
+    let mut skipped = Vec::new();
+    for step in &plan.steps {
+        match (step.outcome, step.destination) {
+            (Outcome::Allocated(amount), Destination::Wallet(_)) => wallets += amount.kobo(),
+            (Outcome::Allocated(amount), Destination::Beneficiary(_)) => {
+                beneficiaries += amount.kobo();
+            }
+            _ => {
+                let name = rules.iter().find(|active| active.rule.id == step.rule);
+                skipped.extend(name.map(|active| active.name.clone()));
+            }
+        }
+    }
+    let shared = format!(
+        "{} went to your wallets and {} is on its way to your beneficiaries. {} stayed in \
+         your salary account.",
+        naira(wallets),
+        naira(beneficiaries),
+        naira(plan.remainder.kobo()),
+    );
+    let (kind, title, opening) = match started {
+        Started::Salary(_) => (
+            NotificationKind::SalarySplit,
+            "Your salary was split",
+            format!(
+                "{} arrived in your salary account.",
+                naira(available.kobo())
+            ),
+        ),
+        Started::Manual => (
+            NotificationKind::SplitRun,
+            "Your split ran",
+            format!("You split {}.", naira(available.kobo())),
+        ),
+    };
+    let email_body = match skipped.len() {
+        0 => format!("{opening} {shared}"),
+        1 => format!("{opening} {shared} 1 rule was skipped."),
+        many => format!("{opening} {shared} {many} rules were skipped."),
+    };
+    let body = if skipped.is_empty() {
+        format!("{opening} {shared}")
+    } else {
+        format!("{opening} {shared} Skipped: {}.", skipped.join(", "))
+    };
+    Note {
+        kind,
+        title: title.to_owned(),
+        body,
+        email_body,
+    }
 }
 
 pub(crate) fn step_status(step: &Step) -> StepStatus {
@@ -681,7 +746,8 @@ mod tests {
     #[sqlx::test(migrations = false)]
     async fn a_payout_that_arrives_finishes_the_run(pool: PgPool) {
         let (ada, payout, done) = split_with_a_payout(&pool).await;
-        let store = PostgresPayouts::new(SystemPool::for_tests(&pool).await);
+        let system = SystemPool::for_tests(&pool).await;
+        let store = PostgresPayouts::new(system.clone(), jobs(&system));
 
         let transfer = store.waiting(payout).await.expect("read").expect("waiting");
         assert_eq!(transfer.amount, money(50_000));
@@ -719,7 +785,8 @@ mod tests {
     #[sqlx::test(migrations = false)]
     async fn a_failed_payout_goes_back_to_the_salary_account(pool: PgPool) {
         let (ada, payout, done) = split_with_a_payout(&pool).await;
-        let store = PostgresPayouts::new(SystemPool::for_tests(&pool).await);
+        let system = SystemPool::for_tests(&pool).await;
+        let store = PostgresPayouts::new(system.clone(), jobs(&system));
         let salary = own(&pool, ada, AccountKind::Salary).await;
         assert_eq!(balance(&pool, ada, salary).await, 20_000);
 

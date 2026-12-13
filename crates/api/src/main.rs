@@ -14,6 +14,7 @@ use infrastructure::{
         payouts::PayoutSender,
         salary::PaymentChecker,
     },
+    notifications::PostgresNotifications,
     otp::RedisOtpStore,
     payouts::PostgresPayouts,
     postgres::{self, AppPool, SystemPool},
@@ -51,10 +52,11 @@ async fn run() -> anyhow::Result<()> {
     system.check().await.context("DATABASE_SYSTEM_URL")?;
 
     let redis = redis::connect(&config.redis_url, &config.redis()).context("invalid REDIS_URL")?;
+    let brevo = Brevo::new(config.brevo()).context("invalid BREVO_* or EMAIL_*")?;
     let emailer = Emailer {
         contacts: PostgresContacts(system.clone()),
         otps: RedisOtpStore::new(redis.clone(), config.otp()).context("invalid OTP_*")?,
-        mailer: Brevo::new(config.brevo()).context("invalid BREVO_* or EMAIL_*")?,
+        mailer: brevo.clone(),
         code_lifetime: config.otp_lifetime,
     };
     let mut workers = jobs::Workers::new();
@@ -73,11 +75,16 @@ async fn run() -> anyhow::Result<()> {
     };
     jobs::salary::add_workers(&mut workers, checker).context("job workers")?;
     let sender = PayoutSender {
-        store: PostgresPayouts::new(system.clone()),
+        store: PostgresPayouts::new(
+            system.clone(),
+            jobs::insert_only(&system).context("job client")?,
+        ),
         provider: flutterwave,
         every: config.payout_check_every,
     };
     jobs::payouts::add_workers(&mut workers, sender).context("job workers")?;
+    let notifications = PostgresNotifications::new(db.clone(), system.clone());
+    jobs::notifications::add_workers(&mut workers, notifications, brevo).context("job workers")?;
     let jobs = jobs::client(&system, workers, &config.jobs()).context("job client")?;
 
     let state = AppState::new(&config, db, system, redis)?;

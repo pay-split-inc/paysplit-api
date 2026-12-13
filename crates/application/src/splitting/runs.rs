@@ -47,7 +47,26 @@ pub struct SplitStep {
     pub status: StepStatus,
 }
 
+/// One rule's part in one split, for that rule's history.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleStep {
+    pub run: RunId,
+    pub trigger: Trigger,
+    pub at: OffsetDateTime,
+    pub requested: Money,
+    pub available: Option<Money>,
+    pub status: StepStatus,
+}
+
 pub trait SplitRuns: Send + Sync {
+    /// The latest of a rule's steps, newest first, even once it's deleted. `None`: no such
+    /// rule of theirs.
+    fn rule_history(
+        &self,
+        user: UserId,
+        rule: RuleId,
+    ) -> impl Future<Output = Result<Option<Vec<RuleStep>>, Unavailable>> + Send;
+
     /// The latest ones, newest first.
     fn list(&self, user: UserId)
     -> impl Future<Output = Result<Vec<SplitRun>, Unavailable>> + Send;

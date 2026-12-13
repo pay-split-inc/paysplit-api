@@ -2,7 +2,7 @@
 
 use application::{
     Unavailable,
-    splitting::runs::{SplitRun, SplitRuns, SplitStep},
+    splitting::runs::{RuleStep, SplitRun, SplitRuns, SplitStep},
 };
 use domain::{
     identity::UserId,
@@ -121,7 +121,61 @@ async fn runs(
     rows.into_iter().map(RunRow::run).collect()
 }
 
+type RuleStepRow = (Uuid, String, OffsetDateTime, i64, Option<i64>, String);
+
 impl SplitRuns for PostgresSplitHistory {
+    async fn rule_history(
+        &self,
+        user: UserId,
+        rule: RuleId,
+    ) -> Result<Option<Vec<RuleStep>>, Unavailable> {
+        let mut tx = self.0.begin(user).await.map_err(Unavailable::new)?;
+        let theirs: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM split_rules WHERE id = $1 AND user_id = $2)",
+        )
+        .bind(rule.0)
+        .bind(user.0)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(Unavailable::new)?;
+        if !theirs {
+            return Ok(None);
+        }
+        let rows: Vec<RuleStepRow> = sqlx::query_as(
+            "SELECT s.run_id, r.trigger, r.created_at, s.requested_kobo, s.available_kobo,
+                    s.status
+             FROM split_steps s JOIN split_runs r ON r.id = s.run_id
+             WHERE s.rule_id = $1 AND s.user_id = $2
+             ORDER BY r.created_at DESC, r.id
+             LIMIT $3",
+        )
+        .bind(rule.0)
+        .bind(user.0)
+        .bind(RECENT)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(Unavailable::new)?;
+
+        let step = |(run, trigger, at, requested, available, status): RuleStepRow| {
+            Ok(RuleStep {
+                run: RunId(run),
+                trigger: if trigger == "salary" {
+                    Trigger::Salary
+                } else {
+                    Trigger::Manual
+                },
+                at,
+                requested: money(requested)?,
+                available: available.map(money).transpose()?,
+                status: StepStatus::parse(&status).map_err(Unavailable::new)?,
+            })
+        };
+        rows.into_iter()
+            .map(step)
+            .collect::<Result<_, _>>()
+            .map(Some)
+    }
+
     async fn list(&self, user: UserId) -> Result<Vec<SplitRun>, Unavailable> {
         let mut tx = self.0.begin(user).await.map_err(Unavailable::new)?;
         runs(&mut tx, user, None).await

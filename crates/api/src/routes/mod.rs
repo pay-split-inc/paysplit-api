@@ -5,6 +5,7 @@ pub mod auth;
 pub mod destinations;
 mod health;
 pub mod money;
+mod notifications;
 pub mod users;
 
 use axum::routing::{MethodRouter, get};
@@ -36,6 +37,7 @@ pub fn all() -> Vec<Route> {
         users::routes(),
         destinations::routes(),
         money::routes(),
+        notifications::routes(),
     ];
     std::iter::once(health)
         .chain(groups.into_iter().flatten())

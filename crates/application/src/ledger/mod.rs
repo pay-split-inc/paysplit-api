@@ -44,7 +44,24 @@ pub struct MovementDetail {
     pub provider_reference: Option<String>,
 }
 
+/// What came in and went out on one day in Nigeria.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DayFlow {
+    pub day: time::Date,
+    pub received: domain::shared::money::Money,
+    pub to_wallets: domain::shared::money::Money,
+    pub to_beneficiaries: domain::shared::money::Money,
+}
+
 pub trait Movements: Send + Sync {
+    /// Only days with something on them, oldest first.
+    fn daily(
+        &self,
+        user: domain::identity::UserId,
+        from: time::Date,
+        to: time::Date,
+    ) -> impl Future<Output = Result<Vec<DayFlow>, Unavailable>> + Send;
+
     /// One of the user's, with its details.
     fn find(
         &self,

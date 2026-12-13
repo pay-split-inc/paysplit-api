@@ -451,6 +451,52 @@ paths:
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/wallets/{id}/withdraw:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The wallet's id.
+        schema: { type: string, format: uuid }
+    post:
+      operationId: withdrawFromWallet
+      tags: [wallets]
+      summary: Move money back to your salary account
+      description: |
+        Moves part or all of a wallet's money back to your salary account, at once. Make a
+        new `request_id` for each move you mean, and send the same one again when retrying:
+        it moves the money only once, and answers as before. The same `request_id` with a
+        different amount or wallet is refused with `request_reused`.
+      security: [{ accessToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WalletWithdrawal" }
+            example:
+              amount_kobo: 5000000
+              request_id: 0b6f1f0e-3c2a-4a77-9d43-1f1a8f0c9b11
+      responses:
+        "200":
+          description: Moved. The wallet as it is now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Wallet" }
+        "400": { $ref: "#/components/responses/InvalidBody" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: |
+            Nothing moved. Codes: `not_enough_money` (the wallet has less than that), or
+            `request_reused`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/InvalidFields" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/banks:
     get:
       operationId: listBanks
@@ -998,6 +1044,33 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "422": { $ref: "#/components/responses/InvalidFields" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/transactions/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The transaction's id.
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getTransaction
+      tags: [transactions]
+      summary: One transaction, as a receipt
+      description: |
+        One movement of your money, with its reference, the split and rule it came from,
+        the transfer's latest status, and the payment provider's reference. Fees the
+        provider charges are PaySplit's, so none are taken from you.
+      security: [{ accessToken: [] }]
+      responses:
+        "200":
+          description: The transaction.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TransactionDetail" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /v1/verification:
@@ -1713,6 +1786,36 @@ components:
         transactions:
           type: array
           items: { $ref: "#/components/schemas/Transaction" }
+    WalletWithdrawal:
+      type: object
+      additionalProperties: false
+      required: [amount_kobo, request_id]
+      properties:
+        amount_kobo: { type: integer, minimum: 1, maximum: 10000000000000 }
+        request_id:
+          type: string
+          format: uuid
+          description: Yours, new for each move. Sending it again moves nothing more.
+    TransactionDetail:
+      type: object
+      additionalProperties: false
+      required:
+        [transaction, reference, run_id, rule_name, transfer_status, provider_reference]
+      properties:
+        transaction: { $ref: "#/components/schemas/Transaction" }
+        reference: { type: string, description: Ours. The same movement always has the same one. }
+        run_id:
+          type: [string, "null"]
+          format: uuid
+          description: The split it was part of.
+        rule_name: { type: [string, "null"], description: The rule, as it was called then. }
+        transfer_status:
+          type: [string, "null"]
+          enum: [pending, sent, failed, null]
+          description: For a transfer to a beneficiary, its latest status.
+        provider_reference:
+          type: [string, "null"]
+          description: The payment provider's reference, when it went through them.
     Contact:
       type: object
       additionalProperties: false
@@ -1833,6 +1936,8 @@ components:
                 - nothing_to_split
                 - no_active_rules
                 - balance_changed
+                - not_enough_money
+                - request_reused
                 - rule_not_active
                 - limit_reached
                 - locked

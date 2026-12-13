@@ -1,11 +1,11 @@
-use application::ledger::{Movement, Movements};
+use application::ledger::{Movement, MovementDetail, Movements};
 use axum::{
     Json,
     extract::{RawQuery, State},
     http::header,
     response::IntoResponse,
 };
-use domain::ledger::TransactionKind;
+use domain::ledger::{TransactionId, TransactionKind};
 use serde::Serialize;
 use time::{Date, Month, OffsetDateTime, UtcOffset};
 use uuid::Uuid;
@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::{
     AppState,
     error::{ApiError, FieldCode, FieldError},
+    path_id::PathId,
     signed_in::SignedIn,
 };
 
@@ -53,6 +54,42 @@ pub async fn list(
     let movements = state.movements.list(identity.user).await?;
     let transactions = movements.into_iter().map(TransactionBody::from).collect();
     Ok(Json(TransactionList { transactions }))
+}
+
+#[derive(Debug, Serialize)]
+pub struct DetailBody {
+    transaction: TransactionBody,
+    reference: String,
+    run_id: Option<Uuid>,
+    rule_name: Option<String>,
+    transfer_status: Option<String>,
+    provider_reference: Option<String>,
+}
+
+impl From<MovementDetail> for DetailBody {
+    fn from(detail: MovementDetail) -> Self {
+        Self {
+            transaction: detail.movement.into(),
+            reference: detail.reference,
+            run_id: detail.run.map(|run| run.0),
+            rule_name: detail.rule_name,
+            transfer_status: detail.transfer_status,
+            provider_reference: detail.provider_reference,
+        }
+    }
+}
+
+/// `GET /v1/transactions/{id}`
+pub async fn find(
+    SignedIn(identity): SignedIn,
+    PathId(id): PathId,
+    State(state): State<AppState>,
+) -> Result<Json<DetailBody>, ApiError> {
+    let found = state
+        .movements
+        .find(identity.user, TransactionId(id))
+        .await?;
+    Ok(Json(found.ok_or(ApiError::NotFound)?.into()))
 }
 
 /// What happened, in words.

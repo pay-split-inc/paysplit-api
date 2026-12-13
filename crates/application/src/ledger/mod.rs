@@ -29,7 +29,29 @@ pub struct Movement {
     pub created_at: time::OffsetDateTime,
 }
 
+/// A movement with what a receipt shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MovementDetail {
+    pub movement: Movement,
+    /// Ours: the same movement always has the same one.
+    pub reference: String,
+    /// For a split's movement: the run, and the rule as it was called then.
+    pub run: Option<domain::splitting::RunId>,
+    pub rule_name: Option<String>,
+    /// For a transfer to a beneficiary: `pending`, `sent` or `failed`.
+    pub transfer_status: Option<String>,
+    /// The payment provider's own name for it, when it went through them.
+    pub provider_reference: Option<String>,
+}
+
 pub trait Movements: Send + Sync {
+    /// One of the user's, with its details.
+    fn find(
+        &self,
+        user: domain::identity::UserId,
+        id: domain::ledger::TransactionId,
+    ) -> impl Future<Output = Result<Option<MovementDetail>, Unavailable>> + Send;
+
     /// The latest ones, newest first.
     fn list(
         &self,

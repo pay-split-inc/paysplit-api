@@ -173,7 +173,7 @@ impl Wallets for PostgresWallets {
         .map_err(refused)?;
 
         let updated = read(&mut tx, user, wallet).await?;
-        
+
         tx.commit().await.map_err(Unavailable::new)?;
         Ok(updated)
     }

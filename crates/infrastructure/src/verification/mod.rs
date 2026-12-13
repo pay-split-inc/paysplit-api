@@ -62,7 +62,7 @@ impl Verifications for PostgresVerifications {
 
     async fn country(&self, user: UserId) -> Result<Option<String>, Unavailable> {
         let mut tx = self.app.begin(user).await.map_err(Unavailable::new)?;
-        
+
         let country: Option<Option<String>> =
             sqlx::query_scalar("SELECT country FROM users WHERE id = $1")
                 .bind(user.0)

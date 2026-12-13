@@ -209,7 +209,7 @@ fn kobo(naira: &Number) -> Option<Money> {
 
     let whole: i64 = whole.parse().ok()?;
     let fraction: i64 = format!("{fraction:0<2}").parse().ok()?;
-    
+
     Money::from_kobo(whole.checked_mul(100)?.checked_add(fraction)?).ok()
 }
 

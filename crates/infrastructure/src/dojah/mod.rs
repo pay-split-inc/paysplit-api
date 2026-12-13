@@ -171,7 +171,7 @@ impl Dojah {
 
         let path = format!("{}/api/v1/kyc/{}/verify", self.url, id_type.as_str());
         let mut body = serde_json::Map::new();
-        
+
         body.insert(id_type.as_str().to_owned(), number.expose().into());
         body.insert("selfie_image".to_owned(), image.into());
         let response = self.send(self.http.post(path).json(&body)).await?;

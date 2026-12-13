@@ -158,7 +158,7 @@ pub async fn submit_selfie(
     } else {
         None
     };
-    
+
     store.record_selfie(user, problem, max_tries).await?;
     Ok(store.find(user).await?)
 }

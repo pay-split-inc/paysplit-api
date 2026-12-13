@@ -55,7 +55,7 @@ impl Rules for PostgresRules {
         let id = RuleId(id.ok_or(RuleError::NoSuchDestination)?);
 
         let rule = read(&mut tx, user, id).await?;
-        
+
         tx.commit().await.map_err(Unavailable::new)?;
         Ok(rule)
     }

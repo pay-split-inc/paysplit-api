@@ -153,7 +153,7 @@ pub fn app(state: AppState, settings: HttpSettings) -> Router {
     let mut router = Router::new();
     for route in routes::all() {
         let mut handler = route.handler;
-        if route.path == routes::verification::SELFIE_PATH {
+        if route.path == routes::users::verification::SELFIE_PATH {
             handler = handler.layer(DefaultBodyLimit::max(settings.max_selfie_bytes));
         }
         router = router.route(route.path, handler);

@@ -117,7 +117,7 @@ async fn limit_body(
         .get(header::CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok()?.parse::<usize>().ok());
 
-    let max = if request.uri().path() == crate::routes::verification::SELFIE_PATH {
+    let max = if request.uri().path() == crate::routes::users::verification::SELFIE_PATH {
         settings.max_selfie_bytes
     } else {
         settings.max_body_bytes

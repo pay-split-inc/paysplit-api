@@ -3,7 +3,7 @@
 mod posting;
 mod reference;
 
-pub use posting::{Entry, Posting, PostingError, Side, TransactionKind};
+pub use posting::{Entry, Posting, PostingError, Side, TransactionKind, UnknownTransactionKind};
 pub use reference::{InvalidReference, Reference};
 use uuid::Uuid;
 

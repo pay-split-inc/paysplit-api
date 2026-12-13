@@ -15,3 +15,24 @@ pub enum PostError {
     #[error(transparent)]
     Unavailable(#[from] Unavailable),
 }
+
+/// One movement of a user's money, as they see it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Movement {
+    pub id: domain::ledger::TransactionId,
+    pub kind: domain::ledger::TransactionKind,
+    pub amount: domain::shared::money::Money,
+    /// The wallet it went into or came out of.
+    pub wallet: Option<String>,
+    /// The beneficiary it was sent to.
+    pub beneficiary: Option<String>,
+    pub created_at: time::OffsetDateTime,
+}
+
+pub trait Movements: Send + Sync {
+    /// The latest ones, newest first.
+    fn list(
+        &self,
+        user: domain::identity::UserId,
+    ) -> impl Future<Output = Result<Vec<Movement>, Unavailable>> + Send;
+}

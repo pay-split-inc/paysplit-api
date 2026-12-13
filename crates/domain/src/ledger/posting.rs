@@ -35,7 +35,23 @@ pub enum TransactionKind {
     PayoutFailed,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("not a ledger transaction kind")]
+pub struct UnknownTransactionKind;
+
 impl TransactionKind {
+    pub fn parse(raw: &str) -> Result<Self, UnknownTransactionKind> {
+        match raw {
+            "salary_received" => Ok(Self::SalaryReceived),
+            "wallet_allocation" => Ok(Self::WalletAllocation),
+            "wallet_return" => Ok(Self::WalletReturn),
+            "payout_started" => Ok(Self::PayoutStarted),
+            "payout_completed" => Ok(Self::PayoutCompleted),
+            "payout_failed" => Ok(Self::PayoutFailed),
+            _ => Err(UnknownTransactionKind),
+        }
+    }
+
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
@@ -177,6 +193,21 @@ mod tests {
             Reference::parse("salary:1").expect("valid"),
             entries.collect(),
         )
+    }
+
+    #[test]
+    fn kinds_survive_being_written_and_read() {
+        for kind in [
+            TransactionKind::SalaryReceived,
+            TransactionKind::WalletAllocation,
+            TransactionKind::WalletReturn,
+            TransactionKind::PayoutStarted,
+            TransactionKind::PayoutCompleted,
+            TransactionKind::PayoutFailed,
+        ] {
+            assert_eq!(TransactionKind::parse(kind.as_str()), Ok(kind));
+        }
+        assert!(TransactionKind::parse("refund").is_err());
     }
 
     #[test]

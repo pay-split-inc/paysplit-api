@@ -3,6 +3,7 @@
 mod salary;
 mod split_rules;
 mod split_runs;
+mod transactions;
 
 use axum::routing::{delete, get, post, put};
 
@@ -84,6 +85,11 @@ pub(super) fn routes() -> Vec<Route> {
             method: "get",
             path: "/v1/split-runs/{id}",
             handler: get(split_runs::find),
+        },
+        Route {
+            method: "get",
+            path: "/v1/transactions",
+            handler: get(transactions::list),
         },
     ]
 }

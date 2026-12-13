@@ -271,3 +271,49 @@ async fn run_now_splits_what_is_left_only_as_previewed(pool: PgPool) {
         (StatusCode::CONFLICT, &json!("no_active_rules"))
     );
 }
+
+#[sqlx::test(migrations = false)]
+async fn the_money_history_lists_each_movement(pool: PgPool) {
+    postgres::migrate(&pool).await.expect("migrations");
+    let app = app(pool.clone());
+    let ada = User::new(&app, &pool).await;
+    approve_kyc(&pool).await;
+    let (status, body) = ada.call("GET", "/v1/transactions", "", None).await;
+    assert_eq!(
+        (status, body),
+        (StatusCode::OK, json!({ "transactions": [] }))
+    );
+
+    wallet_rule(&ada, "Rent", 30_000, 1).await;
+    salary_arrives(&pool).await;
+
+    let (status, body) = ada.call("GET", "/v1/transactions", "", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let shown: Vec<_> = body["transactions"]
+        .as_array()
+        .expect("list")
+        .iter()
+        .map(|row| {
+            (
+                row["kind"].clone(),
+                row["amount_kobo"].clone(),
+                row["wallet_name"].clone(),
+            )
+        })
+        .collect();
+    // Saved in one transaction, so at the same moment: compared in a fixed order. The fee
+    // the provider kept is ours, so the whole salary arrived.
+    let mut shown = shown;
+    shown.sort_by_key(|row| row.0.to_string());
+    assert_eq!(
+        shown,
+        [
+            (json!("salary_received"), json!(250_000), Value::Null),
+            (json!("wallet_allocation"), json!(30_000), json!("Rent")),
+        ]
+    );
+
+    let obi = User::new(&app, &pool).await;
+    let (_, body) = obi.call("GET", "/v1/transactions", "", None).await;
+    assert_eq!(body, json!({ "transactions": [] }));
+}

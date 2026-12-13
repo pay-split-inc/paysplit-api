@@ -29,6 +29,8 @@ tags:
     description: |
       Splits that were carried out. A salary payment is split by your active rules as soon
       as it arrives. Each run keeps a copy of what its rules said at the time.
+  - name: transactions
+    description: Every movement of your money, from the ledger.
   - name: verification
     description: |
       KYC, for Nigeria: a BVN or NIN, then a selfie. Money can't move until it's approved.
@@ -935,6 +937,29 @@ paths:
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/transactions:
+    get:
+      operationId: listTransactions
+      tags: [transactions]
+      summary: Your money's history
+      description: |
+        The latest 100 movements of your money, newest first. `kind` says what happened:
+        `salary_received` (into your salary account), `wallet_allocation` (salary account
+        to a wallet), `wallet_return` (a wallet back to your salary account),
+        `payout_started` (salary account to a beneficiary, on its way), `payout_completed`
+        (it arrived), `payout_failed` (it came back to your salary account). Moving money
+        between your own accounts is never counted as money received.
+      security: [{ accessToken: [] }]
+      responses:
+        "200":
+          description: Your transactions.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transactions" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/verification:
     get:
       operationId: getVerification
@@ -1621,6 +1646,33 @@ components:
         steps:
           type: array
           items: { $ref: "#/components/schemas/SplitStep" }
+    Transaction:
+      type: object
+      additionalProperties: false
+      required: [id, kind, amount_kobo, wallet_name, beneficiary_name, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind:
+          type: string
+          enum:
+            [salary_received, wallet_allocation, wallet_return, payout_started,
+             payout_completed, payout_failed]
+        amount_kobo: { type: integer, minimum: 1 }
+        wallet_name:
+          type: [string, "null"]
+          description: The wallet it went into or came out of, as it's called now.
+        beneficiary_name:
+          type: [string, "null"]
+          description: The beneficiary it was sent to, as they're called now.
+        created_at: { type: string, format: date-time }
+    Transactions:
+      type: object
+      additionalProperties: false
+      required: [transactions]
+      properties:
+        transactions:
+          type: array
+          items: { $ref: "#/components/schemas/Transaction" }
     Contact:
       type: object
       additionalProperties: false

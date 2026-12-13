@@ -22,6 +22,7 @@ use infrastructure::{
     flutterwave::Flutterwave,
     identity::{AccessTokens, Argon2Hasher, PostgresAccounts, PostgresProfiles, PostgresSessions},
     jobs,
+    ledger::PostgresMovements,
     lockout::Lockout,
     otp::RedisOtpStore,
     postgres::{AppPool, SystemPool},
@@ -64,6 +65,7 @@ pub struct AppState {
     pub rules: PostgresRules,
     pub split_runs: PostgresSplitHistory,
     pub run_now: PostgresRunNow,
+    pub movements: PostgresMovements,
     pub verifications: PostgresVerifications,
     pub dojah: Dojah,
     pub kyc: KycSettings,
@@ -122,6 +124,7 @@ impl AppState {
             beneficiaries: PostgresBeneficiaries::new(db.clone(), config.max_beneficiaries),
             rules: PostgresRules(db.clone()),
             split_runs: PostgresSplitHistory(db.clone()),
+            movements: PostgresMovements(db.clone()),
             verifications: PostgresVerifications::new(
                 db.clone(),
                 system.clone(),

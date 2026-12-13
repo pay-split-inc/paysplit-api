@@ -1,6 +1,8 @@
 //! The ledger, in Postgres. Call these inside the transaction that does the rest of the
 //! work, so that either all of it is saved or none.
 
+mod movements;
+
 use application::{Unavailable, ledger::PostError};
 use domain::{
     identity::UserId,
@@ -9,6 +11,8 @@ use domain::{
 };
 use sqlx::{PgConnection, Postgres, Transaction};
 use uuid::Uuid;
+
+pub use movements::PostgresMovements;
 
 pub async fn open_account(
     db: &mut PgConnection,

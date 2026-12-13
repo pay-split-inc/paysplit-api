@@ -224,6 +224,8 @@ mod tests {
         matchers::{body_json, header, method, path},
     };
 
+    use ::redis::AsyncCommands;
+
     use super::{BankAccount, BankCode, BankDirectory, Flutterwave};
     use crate::{
         flutterwave::FlutterwaveSettings,
@@ -263,8 +265,18 @@ mod tests {
         }))
     }
 
+    /// A new server can get the address of one from an earlier run, whose list and
+    /// refresh claim are still in Redis. Start without them.
+    async fn forget_saved_banks(server: &MockServer) {
+        let key = crate::redis::private_key("banks", "NG", &server.uri());
+        let mut redis = connect_for_tests();
+        let forgotten: Result<(), _> = redis.del(&[format!("{key}:refreshing"), key]).await;
+        forgotten.expect("Redis is up");
+    }
+
     async fn server(owner: ResponseTemplate) -> MockServer {
         let server = MockServer::start().await;
+        forget_saved_banks(&server).await;
         Mock::given(method("GET"))
             .and(path("/v3/banks/NG"))
             .and(header("authorization", "Bearer test-key"))
@@ -337,6 +349,7 @@ mod tests {
     #[tokio::test]
     async fn an_old_list_of_banks_beats_none() {
         let server = MockServer::start().await;
+        forget_saved_banks(&server).await;
         Mock::given(method("GET"))
             .respond_with(banks())
             .up_to_n_times(1)

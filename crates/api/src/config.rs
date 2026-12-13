@@ -132,6 +132,17 @@ pub struct Config {
     pub flw_url: String,
     #[serde(with = "humantime_serde")]
     pub flw_timeout: Duration,
+    pub salary_account_opens_max: u32,
+    #[serde(with = "humantime_serde")]
+    pub salary_account_opens_window: Duration,
+    #[serde(with = "humantime_serde")]
+    pub payment_wait: Duration,
+    #[serde(with = "humantime_serde")]
+    pub payment_check_every: Duration,
+    pub test_payments: bool,
+    pub test_payments_max: u32,
+    #[serde(with = "humantime_serde")]
+    pub test_payments_window: Duration,
 
     pub brevo_url: String,
     pub email_from_name: String,
@@ -203,6 +214,13 @@ impl Config {
                 "https://api.flutterwave.com",
             ))
             .merge(Serialized::default("flw_timeout", "6s"))
+            .merge(Serialized::default("salary_account_opens_max", 5))
+            .merge(Serialized::default("salary_account_opens_window", "1h"))
+            .merge(Serialized::default("payment_wait", "1h"))
+            .merge(Serialized::default("payment_check_every", "30s"))
+            .merge(Serialized::default("test_payments", false))
+            .merge(Serialized::default("test_payments_max", 10))
+            .merge(Serialized::default("test_payments_window", "1h"))
             .merge(Serialized::default("brevo_url", "https://api.brevo.com"))
             .merge(Serialized::default("email_from_name", "PaySplit"))
             .merge(Serialized::default("email_timeout", "10s"))
@@ -358,6 +376,21 @@ impl Config {
             checks: Limit {
                 max: self.kyc_checks_max,
                 window: self.kyc_checks_window,
+            },
+        }
+    }
+
+    #[must_use]
+    pub fn payments(&self) -> crate::PaymentSettings {
+        crate::PaymentSettings {
+            opens: Limit {
+                max: self.salary_account_opens_max,
+                window: self.salary_account_opens_window,
+            },
+            test_payments: self.test_payments,
+            test_payment_limit: Limit {
+                max: self.test_payments_max,
+                window: self.test_payments_window,
             },
         }
     }

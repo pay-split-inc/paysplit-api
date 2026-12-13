@@ -123,6 +123,7 @@ pub async fn submit_number(
     if !store.find(user).await?.status.takes_a_number() {
         return Err(KycError::Finished);
     }
+
     let name = checker.look_up(id_type, number).await?;
     let name = name.ok_or(KycError::NoSuchNumber)?;
     store.save_number(user, id_type, number, &name).await?;
@@ -149,6 +150,7 @@ pub async fn submit_selfie(
     }
 
     let result = checker.check_selfie(id_type, &number, selfie).await?;
+
     let problem = if !result.live {
         Some(SelfieProblem::NotLive)
     } else if !result.matches {
@@ -156,6 +158,7 @@ pub async fn submit_selfie(
     } else {
         None
     };
+    
     store.record_selfie(user, problem, max_tries).await?;
     Ok(store.find(user).await?)
 }

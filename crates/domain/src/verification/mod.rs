@@ -46,7 +46,9 @@ impl IdNumber {
 
     pub fn parse(raw: &str) -> Result<Self, InvalidIdNumber> {
         let number: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
+
         let valid = number.len() == Self::DIGITS && number.bytes().all(|b| b.is_ascii_digit());
+        
         valid.then_some(Self(number)).ok_or(InvalidIdNumber)
     }
 

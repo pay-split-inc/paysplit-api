@@ -53,11 +53,13 @@ impl Wallets for PostgresWallets {
         .fetch_one(&mut *tx)
         .await
         .map_err(Unavailable::new)?;
+
         if has >= i64::from(self.max) {
             return Err(WalletError::TooMany);
         }
 
         let account = ledger::open_account(&mut tx, user, AccountKind::Wallet).await?;
+
         let (id, created_at): (Uuid, OffsetDateTime) = sqlx::query_as(
             "INSERT INTO wallets (user_id, account_id, name, category, target_kobo, description)
              VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, created_at",
@@ -109,6 +111,7 @@ impl Wallets for PostgresWallets {
             .fetch_one(&mut *tx)
             .await
             .map_err(Unavailable::new)?;
+
         let (total_in, total_out): (i64, i64) = sqlx::query_as(
             "SELECT coalesce(sum(amount_kobo) FILTER (WHERE side = 'credit'), 0)::bigint,
                     coalesce(sum(amount_kobo) FILTER (WHERE side = 'debit'), 0)::bigint
@@ -118,6 +121,7 @@ impl Wallets for PostgresWallets {
         .fetch_one(&mut *tx)
         .await
         .map_err(Unavailable::new)?;
+
         let recent: Vec<(Uuid, bool, i64, OffsetDateTime)> = sqlx::query_as(
             "SELECT t.id, e.side = 'credit', e.amount_kobo, t.created_at
              FROM ledger_entries e JOIN ledger_transactions t ON t.id = e.transaction_id
@@ -169,6 +173,7 @@ impl Wallets for PostgresWallets {
         .map_err(refused)?;
 
         let updated = read(&mut tx, user, wallet).await?;
+        
         tx.commit().await.map_err(Unavailable::new)?;
         Ok(updated)
     }

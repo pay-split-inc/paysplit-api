@@ -6,14 +6,17 @@ use anyhow::Context;
 use api::{AppState, config::Config, telemetry};
 use infrastructure::{
     email::Brevo,
+    flutterwave::Flutterwave,
     identity::PostgresContacts,
     jobs::{
         self,
         email::{Emailer, add_workers},
+        salary::PaymentChecker,
     },
     otp::RedisOtpStore,
     postgres::{self, AppPool, SystemPool},
     redis,
+    salary::PostgresSalary,
 };
 use tokio::{net::TcpListener, signal};
 
@@ -54,6 +57,18 @@ async fn run() -> anyhow::Result<()> {
     };
     let mut workers = jobs::Workers::new();
     add_workers(&mut workers, emailer).context("job workers")?;
+    let checker = PaymentChecker {
+        store: PostgresSalary::new(
+            db.clone(),
+            system.clone(),
+            jobs::insert_only(&system).context("job client")?,
+            config.payment_wait,
+        ),
+        provider: Flutterwave::new(&config.flutterwave(), redis.clone())
+            .context("invalid FLW_SECRET_KEY")?,
+        every: config.payment_check_every,
+    };
+    jobs::salary::add_workers(&mut workers, checker).context("job workers")?;
     let jobs = jobs::client(&system, workers, &config.jobs()).context("job client")?;
 
     let state = AppState::new(&config, db, system, redis)?;

@@ -53,19 +53,24 @@ impl Rules for PostgresRules {
         .map_err(refused)?;
 
         let id = RuleId(id.ok_or(RuleError::NoSuchDestination)?);
+
         let rule = read(&mut tx, user, id).await?;
+        
         tx.commit().await.map_err(Unavailable::new)?;
         Ok(rule)
     }
 
     async fn list(&self, user: UserId) -> Result<Vec<Rule>, Unavailable> {
         let mut tx = self.0.begin(user).await.map_err(Unavailable::new)?;
+
         let rows = rows(&mut tx, user, None).await?;
+
         rows.into_iter().map(Row::rule).collect()
     }
 
     async fn find(&self, user: UserId, rule: RuleId) -> Result<Rule, RuleError> {
         let mut tx = self.0.begin(user).await.map_err(Unavailable::new)?;
+
         read(&mut tx, user, rule).await
     }
 

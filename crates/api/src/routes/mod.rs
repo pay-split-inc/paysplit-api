@@ -5,6 +5,7 @@ mod banks;
 mod beneficiaries;
 mod health;
 mod me;
+mod salary;
 mod split_rules;
 pub mod verification;
 mod wallets;
@@ -149,6 +150,26 @@ pub fn all() -> Vec<Route> {
             method: "delete",
             path: "/v1/beneficiaries/{id}",
             handler: delete(beneficiaries::remove),
+        },
+        Route {
+            method: "get",
+            path: "/v1/salary-account",
+            handler: get(salary::find),
+        },
+        Route {
+            method: "post",
+            path: "/v1/salary-account",
+            handler: post(salary::open),
+        },
+        Route {
+            method: "get",
+            path: "/v1/salary-payments",
+            handler: get(salary::payments),
+        },
+        Route {
+            method: "post",
+            path: "/v1/salary-payments/test",
+            handler: post(salary::test_payment),
         },
         Route {
             method: "post",

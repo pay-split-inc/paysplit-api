@@ -92,6 +92,7 @@ pub async fn create(
 ) -> Result<(StatusCode, Json<RuleBody>), ApiError> {
     let details = validate(&request.name, request.allocation, request.priority)?;
     let id = request.destination.id;
+    
     let destination = match request.destination.r#type {
         DestinationType::Wallet => Destination::Wallet(WalletId(id)),
         DestinationType::Beneficiary => Destination::Beneficiary(BeneficiaryId(id)),

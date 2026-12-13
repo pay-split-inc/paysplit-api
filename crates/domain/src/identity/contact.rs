@@ -18,7 +18,15 @@ impl Country {
     pub fn parse(raw: &str) -> Result<Self, InvalidCountry> {
         let code = raw.trim().to_ascii_uppercase();
         let valid = code.len() == 2 && code.bytes().all(|b| b.is_ascii_uppercase());
-        valid.then_some(Self(code)).ok_or(InvalidCountry)
+
+        valid
+            .then_some(Self(
+                rust_iso3166::from_alpha2(code.as_str())
+                    .ok_or(InvalidCountry)?
+                    .alpha2
+                    .to_owned(),
+            ))
+            .ok_or(InvalidCountry)
     }
 
     #[must_use]

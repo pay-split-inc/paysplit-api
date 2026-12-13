@@ -13,3 +13,4 @@ workspace = true
 secrecy = { workspace = true }
 thiserror = { workspace = true }
 uuid = { workspace = true }
+rust_iso3166 = { workspace = true }

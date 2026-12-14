@@ -1,8 +1,8 @@
 //! Money coming in, and how it's split.
 
-mod salary;
-mod split_rules;
-mod split_runs;
+pub(crate) mod salary;
+pub(crate) mod split_rules;
+pub(crate) mod split_runs;
 mod transactions;
 
 use axum::routing::{delete, get, post, put};

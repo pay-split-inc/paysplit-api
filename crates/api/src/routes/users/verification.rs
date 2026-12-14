@@ -137,7 +137,7 @@ fn image(raw: &str) -> Result<Selfie, ApiError> {
     Ok(Selfie(data.to_owned().into()))
 }
 
-fn body(state: &AppState, found: &Verification) -> VerificationBody {
+pub(crate) fn body(state: &AppState, found: &Verification) -> VerificationBody {
     VerificationBody {
         status: found.status.as_str(),
         id_type: found.id_type.map(IdType::as_str),

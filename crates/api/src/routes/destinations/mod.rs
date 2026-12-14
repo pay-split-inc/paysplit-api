@@ -1,8 +1,8 @@
 //! Where money can go: wallets, and beneficiaries' bank accounts.
 
 mod banks;
-mod beneficiaries;
-mod wallets;
+pub(crate) mod beneficiaries;
+pub(crate) mod wallets;
 
 use axum::routing::{delete, get, post, put};
 

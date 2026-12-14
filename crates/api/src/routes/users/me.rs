@@ -1,4 +1,7 @@
-use application::identity::{activity::Activity, profile::Profiles};
+use application::{
+    admin::AdminStore,
+    identity::{activity::Activity, profile::Profiles},
+};
 use axum::{Json, extract::State};
 use domain::identity::{Country, Phone};
 use serde::{Deserialize, Serialize};
@@ -20,6 +23,8 @@ pub struct Me {
     last_name: String,
     country: Option<String>,
     phone: Option<String>,
+    /// `admin` opens the admin area in the web app.
+    role: &'static str,
 }
 
 /// `GET /v1/me`
@@ -29,7 +34,9 @@ pub async fn me(
 ) -> Result<Json<Me>, ApiError> {
     let profile = state.profiles.own(identity.user).await?;
     let profile = profile.ok_or(ApiError::Unauthenticated)?;
+    let admin = state.admin.is_admin(identity.user).await?;
     Ok(Json(Me {
+        role: if admin { "admin" } else { "user" },
         id: profile.id.0,
         email: profile.email,
         first_name: profile.first_name,

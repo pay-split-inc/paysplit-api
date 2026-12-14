@@ -3,17 +3,18 @@ use domain::identity::{Email, SessionId, UserId};
 use sqlx::PgConnection;
 
 #[derive(Debug, Clone, Copy)]
-pub(super) enum Actor {
+pub(crate) enum Actor {
     /// Someone who isn't signed in.
     Anonymous,
     User(UserId),
     /// Ourselves.
     System,
+    Admin(UserId),
 }
 
 /// One line of the history of who did what.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Event<'a> {
+pub(crate) struct Event<'a> {
     pub kind: &'a str,
     pub outcome: &'a str,
     pub reason: Option<&'a str>,
@@ -45,6 +46,7 @@ impl Event<'_> {
             Actor::Anonymous => ("anonymous", None),
             Actor::User(user) => ("user", Some(user.0)),
             Actor::System => ("system", None),
+            Actor::Admin(admin) => ("admin", Some(admin.0)),
         };
         sqlx::query(
             "INSERT INTO auth_events

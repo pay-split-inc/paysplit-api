@@ -76,6 +76,12 @@ pub struct TestPaymentRequest {
     amount_kobo: i64,
 }
 
+impl TestPaymentRequest {
+    pub(crate) fn amount_kobo(&self) -> i64 {
+        self.amount_kobo
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct PaymentBody {
     id: Uuid,

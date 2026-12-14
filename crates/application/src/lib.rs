@@ -1,6 +1,7 @@
 //! Application layer: use cases, and the traits (ports) they need.
 //! One module per bounded context, matching the domain.
 
+pub mod admin;
 pub mod destinations;
 pub mod identity;
 pub mod ledger;

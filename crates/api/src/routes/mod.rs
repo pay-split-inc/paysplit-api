@@ -1,6 +1,7 @@
 //! Every route in the API. Each group lists its own; a test checks them all against
 //! `api/openapi.yaml`.
 
+mod admin;
 pub mod auth;
 pub mod destinations;
 mod health;
@@ -33,6 +34,7 @@ pub fn all() -> Vec<Route> {
         handler: get(health::check),
     };
     let groups = [
+        admin::routes(),
         auth::routes(),
         users::routes(),
         destinations::routes(),

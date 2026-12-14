@@ -5,7 +5,7 @@
 ## The rule
 [`api/openapi.yaml`](../../api/openapi.yaml) (OpenAPI 3.1) is the **only** description of the API. It's written **by hand, before the handler**, and nothing else is allowed to disagree with it: not the Rust code, not the web app.
 
-Each endpoint in it has an `operationId`, a summary, a description of the behaviour clients rely on (rate limits, what's the same for known and unknown accounts, what happens when it's repeated), a strict request schema (`additionalProperties: false`, formats, limits), and **every** status the handler or its middleware can return, with the error codes for each. Today: 40 paths, 51 operations.
+Each endpoint in it has an `operationId`, a summary, a description of the behaviour clients rely on (rate limits, what's the same for known and unknown accounts, what happens when it's repeated), a strict request schema (`additionalProperties: false`, formats, limits), and **every** status the handler or its middleware can return, with the error codes for each. Today: 47 paths, 58 operations.
 
 ## How the API is kept honest
 | Check | Where | Fails when |

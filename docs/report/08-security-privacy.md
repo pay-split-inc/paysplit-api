@@ -46,4 +46,12 @@ Sign-ups, verifications, log-ins, failures, lockouts, sessions, password resets 
 
 **Users can see their own.** The *Security activity* page (`/activity`, and the last five on Settings) lists the latest 50 events in plain words, such as "Failed log-in attempt · Chrome on Windows · 102.89.x.x", with failures, lockouts and caught stolen tokens shown in red, and advice to reset the password if something looks wrong. It's served by `GET /v1/me/activity`, which reads through the user-scoped database login, so **row-level security makes another user's events impossible to read**, not just filtered out ([`crates/infrastructure/src/identity/profiles.rs`](../../crates/infrastructure/src/identity/profiles.rs), test: [`crates/api/tests/activity.rs`](../../crates/api/tests/activity.rs)).
 
-An admin view across all users needs admin accounts first (see [Trade-offs](10-trade-offs.md)).
+## Administrators
+- **Nobody can become an admin through the API.** An admin is a user with `role = 'admin'`; the app's database login can't change that column, and no endpoint does. The operator runs `api make-admin <email>` (only an active account qualifies).
+- **Checked on every request.** Admin endpoints take an `Admin` extractor that signs the caller in as usual, then reads the role from the database each time, so removing the role takes effect at once. Anyone else gets `403 admin_only`; a test checks every admin endpoint against a customer.
+- **Admins use the same protections:** Argon2id passwords, lockout, sessions, password recovery.
+- **Admin actions are audited.** Viewing a user (`admin_viewed_user`) and paying one in (`admin_test_payment`) are recorded with the admin as the actor, and the **customer sees them in their own security activity** ("An administrator viewed the account").
+- **Admins see what the user sees, no more.** The user detail is read with the same user-scoped queries as the user's own screens, so ID and account numbers stay masked.
+- **Admin pay-ins** work only in sandbox, only for a user with approved KYC and an open salary account (`409 not_eligible` otherwise), and go through the same confirm-then-split path as any salary.
+- In the web app the admin area (`/admin`) is separate, with its own header, and a customer who opens it is told it isn't for them; its pages don't even request data unless the user is an admin (a web test checks this).
+- **The audit log across all users** (`GET /v1/admin/audit`, the *Audit log* page) lists the latest 200 events, filterable by event type and by account email, with who did it, the outcome, the IP and the device.

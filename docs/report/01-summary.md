@@ -15,7 +15,7 @@
 |---|---|
 | Live app | https://paysplit-snowy.vercel.app |
 | API | https://paysplit-api-k5gw.onrender.com (health: `/healthz`) |
-| API reference | [`api/openapi.yaml`](../../api/openapi.yaml): 40 paths, 51 operations |
+| API reference | [`api/openapi.yaml`](../../api/openapi.yaml): 47 paths, 58 operations |
 | Code | [paysplit-api](https://github.com/pay-split-inc/paysplit-api) (Rust), [paysplit-web](https://github.com/pay-split-inc/paysplit-web) (React) |
 | Demo video | *Link to be added* |
 
@@ -33,7 +33,8 @@ Everything runs against **sandboxes** (Flutterwave, Dojah): no real money moves.
 | Payouts | Flutterwave transfers that can never be paid twice; failed ones returned to the salary account |
 | Money history | Double-entry ledger, transactions list with filters and search, receipts, CSV statement, cash-flow chart |
 | Notifications | In the app (bell, dashboard) and by email, for salary, splits and transfers |
-| Quality | OpenAPI-first contract, 314 API tests, 24 web tests, CI, lint and architecture rules |
+| Admin | A separate admin area: platform overview, user search and full user detail, test salary pay-ins for eligible users, salary payments across the platform, and the audit log across all users |
+| Quality | OpenAPI-first contract, 317 API tests, 26 web tests, CI, lint and architecture rules |
 
 ## What isn't
-Admin screens (including an admin view of everyone's audit trail), notification preferences, the Flutterwave webhook (polling does its job), analytics, and identity checks outside Nigeria. The reasons are in [Trade-offs](10-trade-offs.md).
+Admin profile editing and suspending users, notification preferences, the Flutterwave webhook (polling does its job), analytics, and identity checks outside Nigeria. The reasons are in [Trade-offs](10-trade-offs.md).

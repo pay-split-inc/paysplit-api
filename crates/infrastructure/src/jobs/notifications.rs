@@ -28,7 +28,7 @@ where
     M: Mailer + 'static,
 {
     let shared = Arc::new((store, mailer));
-    
+
     workers.add_fn(move |_: WorkContext, job: Job<SendNotificationEmail>| {
         let shared = Arc::clone(&shared);
         async move {

@@ -99,7 +99,7 @@ type Row = (
 impl Notifications for PostgresNotifications {
     async fn inbox(&self, user: UserId) -> Result<Inbox, Unavailable> {
         let mut tx = self.app.begin(user).await.map_err(Unavailable::new)?;
-        
+
         let unread: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM notifications WHERE user_id = $1 AND read_at IS NULL",
         )

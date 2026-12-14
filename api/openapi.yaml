@@ -366,6 +366,30 @@ paths:
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/me/activity:
+    get:
+      operationId: getAccountActivity
+      tags: [users]
+      summary: Your account's security activity
+      description: |
+        The latest 50 things that happened on your account, newest first, from the
+        append-only audit trail: sign-up, email verification, log-ins (and failed
+        attempts), lockouts, sessions starting and ending, password resets, and a stolen
+        refresh token being caught. Only your own; nothing here can be changed.
+
+        `ip` and `user_agent` are where the request came from, when known. Passwords,
+        codes and tokens are never recorded.
+      security: [{ accessToken: [] }]
+      responses:
+        "200":
+          description: Your activity.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountActivity" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/me/profile:
     put:
       operationId: setProfile
@@ -2101,6 +2125,41 @@ components:
           description: |
             The new one. Same rules as signing up: at least 12 characters unless the server
             is set differently, and not the email's name or a common password.
+    AccountActivity:
+      type: object
+      additionalProperties: false
+      required: [events]
+      properties:
+        events:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [event, outcome, reason, ip, user_agent, created_at]
+            properties:
+              event:
+                type: string
+                enum:
+                  - registration_started
+                  - verification_sent
+                  - email_verified
+                  - login_success
+                  - login_failure
+                  - lockout
+                  - session_created
+                  - session_revoked
+                  - logout
+                  - logout_all
+                  - refresh_reuse_detected
+                  - password_changed
+                  - password_reset_requested
+                  - password_reset_completed
+                  - user_status_changed
+              outcome: { type: string, enum: [success, failure, denied] }
+              reason: { type: [string, "null"], description: Why it failed or ended, when there's a reason. }
+              ip: { type: [string, "null"] }
+              user_agent: { type: [string, "null"], description: The browser or app, as it described itself. }
+              created_at: { type: string, format: date-time }
     Contact:
       type: object
       additionalProperties: false

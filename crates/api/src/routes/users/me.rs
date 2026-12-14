@@ -1,7 +1,8 @@
-use application::identity::profile::Profiles;
+use application::identity::{activity::Activity, profile::Profiles};
 use axum::{Json, extract::State};
 use domain::identity::{Country, Phone};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
@@ -72,4 +73,39 @@ pub async fn set_contact(
     let user = signed_in.0.user;
     state.profiles.set_contact(user, &country, &phone).await?;
     me(signed_in, State(state)).await
+}
+
+#[derive(Debug, Serialize)]
+struct EventBody {
+    event: String,
+    outcome: String,
+    reason: Option<String>,
+    ip: Option<String>,
+    user_agent: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    created_at: OffsetDateTime,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ActivityBody {
+    events: Vec<EventBody>,
+}
+
+/// `GET /v1/me/activity`
+pub async fn activity(
+    SignedIn(identity): SignedIn,
+    State(state): State<AppState>,
+) -> Result<Json<ActivityBody>, ApiError> {
+    let events = state.profiles.recent(identity.user).await?;
+    let events = events.into_iter().map(|event| EventBody {
+        event: event.kind,
+        outcome: event.outcome,
+        reason: event.reason,
+        ip: event.ip,
+        user_agent: event.user_agent,
+        created_at: event.at,
+    });
+    Ok(Json(ActivityBody {
+        events: events.collect(),
+    }))
 }

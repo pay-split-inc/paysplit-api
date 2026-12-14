@@ -21,6 +21,11 @@ pub(super) fn routes() -> Vec<Route> {
         },
         Route {
             method: "get",
+            path: "/v1/me/activity",
+            handler: get(me::activity),
+        },
+        Route {
+            method: "get",
             path: "/v1/verification",
             handler: get(verification::status),
         },

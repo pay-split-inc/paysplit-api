@@ -60,7 +60,7 @@ pub async fn verify_email(
     Ok(Json(Outcome::VERIFIED))
 }
 
-fn parse_code(raw: &str) -> Result<&str, FieldError> {
+pub(super) fn parse_code(raw: &str) -> Result<&str, FieldError> {
     let code = raw.trim();
     if code.len() == 6 && code.bytes().all(|byte| byte.is_ascii_digit()) {
         return Ok(code);

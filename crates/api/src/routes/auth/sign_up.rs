@@ -115,7 +115,7 @@ fn bad_name(field: &'static str, err: NameError) -> FieldError {
     FieldError::new(field, code, message)
 }
 
-fn bad_password(err: PasswordError, policy: PasswordPolicy) -> FieldError {
+pub(super) fn bad_password(err: PasswordError, policy: PasswordPolicy) -> FieldError {
     let (code, message) = match err {
         PasswordError::TooShort => {
             let message = format!("Use at least {} characters.", policy.min_characters);

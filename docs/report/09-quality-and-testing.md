@@ -9,8 +9,8 @@
 | API: `application` | Unit tests with fakes | Use cases such as "look a transfer up before sending it" |
 | API: `infrastructure` | Against **real PostgreSQL and Redis**, each test with its own fresh database (`#[sqlx::test]`); providers stood in by wiremock | Row-level security, ledger constraints, locking, jobs really running in River, provider calls and their failures |
 | API: HTTP (`crates/api/tests/`) | Full requests through the router | Every response **checked against the OpenAPI spec**, and every flow end to end: sign-up to log in, KYC, salary to split to payout, Run now, receipts, export, password recovery |
-| **API total** | **313** | |
-| Web | **23** (Vitest + Testing Library) | Sign-up, log-in, KYC and password-recovery screens driven as a user would, against a fake API; money parsing |
+| **API total** | **314** | |
+| Web | **24** (Vitest + Testing Library) | Sign-up, log-in, KYC and password-recovery screens driven as a user would, against a fake API; money parsing; naming devices for the activity page |
 
 Tests describe behaviour, so their names read as rules: `a_payment_is_split_only_once`, `a_rule_that_does_not_fit_is_skipped_and_later_ones_still_run`, `nobody_learns_which_addresses_have_accounts`, `a_notification_is_emailed_once_without_what_the_user_typed`.
 

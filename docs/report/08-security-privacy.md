@@ -42,4 +42,8 @@ Grants are column by column: a user can mark a notification read, but can't chan
 - Rust: `unsafe` code is forbidden in the whole workspace.
 
 ## Audit trail
-Sign-ups, verifications, log-ins, failures, lockouts, sessions, password resets and refresh-token reuse are recorded in an **append-only** `auth_events` table (the database refuses updates and deletes). There's no screen for it yet (see [Trade-offs](10-trade-offs.md)).
+Sign-ups, verifications, log-ins, failures, lockouts, sessions, password resets and refresh-token reuse are recorded in an **append-only** `auth_events` table: the database refuses updates and deletes, and only a migration can add a new kind of event. Each row has the outcome, a reason, the IP, the device, a request id and a masked email, never a password, code or token.
+
+**Users can see their own.** The *Security activity* page (`/activity`, and the last five on Settings) lists the latest 50 events in plain words, such as "Failed log-in attempt · Chrome on Windows · 102.89.x.x", with failures, lockouts and caught stolen tokens shown in red, and advice to reset the password if something looks wrong. It's served by `GET /v1/me/activity`, which reads through the user-scoped database login, so **row-level security makes another user's events impossible to read**, not just filtered out ([`crates/infrastructure/src/identity/profiles.rs`](../../crates/infrastructure/src/identity/profiles.rs), test: [`crates/api/tests/activity.rs`](../../crates/api/tests/activity.rs)).
+
+An admin view across all users needs admin accounts first (see [Trade-offs](10-trade-offs.md)).

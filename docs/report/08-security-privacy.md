@@ -1,0 +1,45 @@
+# 8. Security and privacy
+
+[Report index](README.md) · Previous: [Integrations](07-integrations.md) · Next: [Quality and testing](09-quality-and-testing.md)
+
+Every number below is a setting with a safe default (see [Running it](11-running-it.md)).
+
+## Accounts and sessions
+- **Passwords:** at least 12 characters, up to 128, not the email's name or a common password; hashed with **Argon2id** (19 MiB, 2 passes). Long beats complicated.
+- **Email verification and password recovery** use 6-digit codes, stored only as an HMAC, valid 10 minutes, 5 tries, one use. A code for one purpose can't be used for the other.
+- **Access tokens** are 15-minute JWTs, but every request also checks that the session and the user are still live, so logging out or being suspended takes effect at once.
+- **Refresh tokens** live in an `HttpOnly`, `Secure`, `SameSite=Strict` cookie that scripts can't read; they're replaced on every use, and **reuse of an old one ends the session** (a stolen token is caught). Sessions last 7 days unused, 30 days at most.
+- **Password recovery ends every session,** in the same transaction as the new password.
+
+## Abuse
+- **Lockout:** 5 wrong passwords or codes in 15 minutes locks the address for 15 minutes, doubling up to 24 hours. Passwords and codes share one lock, so one can't be used to get extra guesses at the other.
+- **Rate limits** per address and per IP on sign-up (5 / 30 an hour), log-in, code resends (one a minute), bank lookups (30 an hour), KYC checks (10 an hour), salary-account opening and test pay-ins.
+- **Nobody can learn who has an account:** sign-up, resend-code and forgot-password answer the same for every address; a wrong password, a wrong code and an unknown address all get the same `incorrect_details`; password checks take as long when there's no account.
+
+## Data access: row-level security
+Every table with user data has PostgreSQL **row-level security**, and the API connects as three different logins:
+
+| Login | Used for | Can see |
+|---|---|---|
+| owner | Migrations only | everything |
+| `paysplit_app` | Signed-in requests | **only that user's rows**: the API sets the user for each transaction, and there's no way to query without one |
+| `paysplit_system` | Jobs, sign-in | everyone's, with narrow grants |
+
+Grants are column by column: a user can mark a notification read, but can't change its text; can set a pay day, but nothing else on the salary account; can't write to the ledger at all. A test fails if any table has no row-level security. The API refuses to start as a superuser, or as the wrong login.
+
+## Personal data
+- **ID numbers** (BVN, NIN) are encrypted with **AES-256-GCM**, with the user's id as associated data, so a number copied to another user's row won't decrypt. Only the last 4 digits are readable.
+- **Selfies are never stored or logged**; only the result and the number of tries are kept.
+- **Emails never contain text a user typed**, only our own words and amounts.
+- **Logs** never include passwords, codes, tokens, full emails (they're masked, `a***@x.com`), ID numbers or photos.
+- **CSV statements** guard against spreadsheet formula injection: a field starting with `=`, `+`, `-` or `@` is made plain text. Statements are sent with `Cache-Control: private, no-store`.
+
+## The edge
+- Security headers on every response: `Content-Security-Policy`, `Strict-Transport-Security`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`.
+- A 15-second timeout on every request, a 64 KB body limit (3 MB for selfies), and every request gets an id for tracing.
+- The caller's IP is taken from `X-Forwarded-For` only as far as our own proxies (Vercel, Render) are trusted (`TRUSTED_PROXIES`); anything further left may be forged.
+- **Secrets** are only in the hosts' environment settings and a password manager, never in the repositories; `.env` is git-ignored, and the repositories are scanned before each push.
+- Rust: `unsafe` code is forbidden in the whole workspace.
+
+## Audit trail
+Sign-ups, verifications, log-ins, failures, lockouts, sessions, password resets and refresh-token reuse are recorded in an **append-only** `auth_events` table (the database refuses updates and deletes). There's no screen for it yet (see [Trade-offs](10-trade-offs.md)).

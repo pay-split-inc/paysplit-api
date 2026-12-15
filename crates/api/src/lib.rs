@@ -17,6 +17,7 @@ use std::time::Duration;
 use anyhow::{Context, ensure};
 use axum::{Router, extract::DefaultBodyLimit};
 use infrastructure::{
+    admin::PostgresAdmin,
     destinations::{PostgresBeneficiaries, PostgresWallets},
     dojah::Dojah,
     flutterwave::Flutterwave,
@@ -68,6 +69,7 @@ pub struct AppState {
     pub run_now: PostgresRunNow,
     pub movements: PostgresMovements,
     pub notifications: PostgresNotifications,
+    pub admin: PostgresAdmin,
     pub verifications: PostgresVerifications,
     pub dojah: Dojah,
     pub kyc: KycSettings,
@@ -128,6 +130,7 @@ impl AppState {
             split_runs: PostgresSplitHistory(db.clone()),
             movements: PostgresMovements(db.clone()),
             notifications: PostgresNotifications::new(db.clone(), system.clone()),
+            admin: PostgresAdmin(system.clone()),
             verifications: PostgresVerifications::new(
                 db.clone(),
                 system.clone(),

@@ -29,7 +29,29 @@ async fn main() -> anyhow::Result<()> {
 
     infrastructure::choose_tls();
 
-    run().await
+    // `api make-admin <email>`: the only way to make an administrator.
+    let mut args = std::env::args().skip(1);
+    match args.next().as_deref() {
+        None => run().await,
+        Some("make-admin") => make_admin(args.next()).await,
+        Some(other) => anyhow::bail!("unknown command {other:?}; the only one is make-admin"),
+    }
+}
+
+/// Give an active user the admin role. Needs only `DATABASE_URL`, the owner's login.
+async fn make_admin(email: Option<String>) -> anyhow::Result<()> {
+    let email = email.context("usage: api make-admin <email>")?;
+    let url = std::env::var("DATABASE_URL").context("DATABASE_URL isn't set")?;
+    let settings = postgres::PoolSettings {
+        max_connections: 1,
+        acquire_timeout: std::time::Duration::from_secs(10),
+    };
+    let owner = postgres::connect(&url.into(), &settings).context("invalid DATABASE_URL")?;
+    postgres::migrate(&owner).await.context("migrating")?;
+    let made = infrastructure::admin::make_admin(&owner, &email).await?;
+    anyhow::ensure!(made, "no active user has the email {email}");
+    println!("{email} is now an administrator.");
+    Ok(())
 }
 
 async fn run() -> anyhow::Result<()> {

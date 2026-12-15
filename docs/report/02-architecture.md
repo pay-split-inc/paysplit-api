@@ -50,4 +50,4 @@ sequenceDiagram
 ```
 
 ## Data
-16 migrations in [`migrations/`](../../migrations). Every table with user data has **row-level security**, and the API uses three PostgreSQL logins: the owner (migrations only), `paysplit_app` (one user's rows, for signed-in requests) and `paysplit_system` (jobs and sign-in). See [Security and privacy](08-security-privacy.md).
+17 migrations in [`migrations/`](../../migrations). Every table with user data has **row-level security**, and the API uses three PostgreSQL logins: the owner (migrations only), `paysplit_app` (one user's rows, for signed-in requests) and `paysplit_system` (jobs and sign-in). See [Security and privacy](08-security-privacy.md).

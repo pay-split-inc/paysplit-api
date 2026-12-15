@@ -1,4 +1,7 @@
-use application::identity::sessions::{Identity, Sessions};
+use application::{
+    admin::AdminStore,
+    identity::sessions::{Identity, Sessions},
+};
 use axum::{
     extract::FromRequestParts,
     http::{header, request::Parts},
@@ -30,6 +33,23 @@ impl FromRequestParts<AppState> for SignedIn {
             return Err(ApiError::Unauthenticated);
         }
 
+        Ok(Self(identity))
+    }
+}
+
+/// Put this in a handler's parameters to let in only administrators. The role is read
+/// from the database on every request, so taking it away works at once.
+#[derive(Debug, Clone, Copy)]
+pub struct Admin(pub Identity);
+
+impl FromRequestParts<AppState> for Admin {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        let SignedIn(identity) = SignedIn::from_request_parts(parts, state).await?;
+        if !state.admin.is_admin(identity.user).await? {
+            return Err(ApiError::AdminOnly);
+        }
         Ok(Self(identity))
     }
 }

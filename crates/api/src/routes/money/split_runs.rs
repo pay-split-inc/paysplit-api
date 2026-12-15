@@ -78,6 +78,15 @@ pub struct RunDetail {
     steps: Vec<StepBody>,
 }
 
+impl RunDetail {
+    pub(crate) fn new(run: SplitRun, steps: Vec<SplitStep>) -> Self {
+        Self {
+            run: run.into(),
+            steps: steps.into_iter().map(StepBody::from).collect(),
+        }
+    }
+}
+
 impl From<SplitRun> for RunBody {
     fn from(run: SplitRun) -> Self {
         Self {

@@ -9,8 +9,8 @@
 | API: `application` | Unit tests with fakes | Use cases such as "look a transfer up before sending it" |
 | API: `infrastructure` | Against **real PostgreSQL and Redis**, each test with its own fresh database (`#[sqlx::test]`); providers stood in by wiremock | Row-level security, ledger constraints, locking, jobs really running in River, provider calls and their failures |
 | API: HTTP (`crates/api/tests/`) | Full requests through the router | Every response **checked against the OpenAPI spec**, and every flow end to end: sign-up to log in, KYC, salary to split to payout, Run now, receipts, export, password recovery |
-| **API total** | **313** | |
-| Web | **23** (Vitest + Testing Library) | Sign-up, log-in, KYC and password-recovery screens driven as a user would, against a fake API; money parsing |
+| **API total** | **317** | |
+| Web | **26** (Vitest + Testing Library) | Sign-up, log-in, KYC and password-recovery screens driven as a user would, against a fake API; money parsing; naming devices for the activity page; the admin area turning customers away |
 
 Tests describe behaviour, so their names read as rules: `a_payment_is_split_only_once`, `a_rule_that_does_not_fit_is_skipped_and_later_ones_still_run`, `nobody_learns_which_addresses_have_accounts`, `a_notification_is_emailed_once_without_what_the_user_typed`.
 
@@ -28,6 +28,7 @@ Tests describe behaviour, so their names read as rules: `a_payment_is_split_only
 - **Midnight in Lagos.** A day filter written as `date AT TIME ZONE 'Africa/Lagos'` went through UTC first, so Nigerian days started at 01:00 UTC instead of 23:00 UTC the day before. Activity between midnight and 2am went on the wrong day, in the chart and the CSV statement. A chart test happened to run at 00:49 Lagos time and failed. Fixed, with a test pinned to 00:30.
 - **The split engine,** written test-first: the first version passed 4 of 15 tests (shares were recorded as what was left, and the running total never went down). The tests pointed to both mistakes.
 - **A discarded result:** a later version called `checked_sub` but threw its result away, so nothing was ever taken from the balance. 11 tests failed at once.
+- **The admin area asked for data too early.** The first version of the admin overview fetched its figures before the page checked the user's role. The API refused it, so nothing leaked, but a web test written to check that a customer triggers no admin request failed, and the pages were changed to render their contents only for an admin.
 - **Duplicate bank codes** from Flutterwave broke the bank dropdown; found by trying it in the browser.
 - **Redis on the host:** every request that needed Redis failed with 503 because the URL used `redis://` where Upstash needs `rediss://`. Found in the first live check; now in the deployment notes.
 

@@ -3,7 +3,7 @@
 mod access_tokens;
 mod accounts;
 mod contacts;
-mod events;
+pub(crate) mod events;
 mod passwords;
 mod profiles;
 mod sessions;

@@ -9,6 +9,12 @@ info:
 servers:
   - url: http://localhost:8090
 tags:
+  - name: admin
+    description: |
+      For administrators only. Every endpoint answers `403 admin_only` to anyone else; the
+      role is checked in the database on each request. Administrators are made by the
+      operator, never through the API. Viewing a user and paying one in are recorded in the
+      audit trail with the administrator as the actor.
   - name: system
     description: Is the service up?
   - name: auth
@@ -69,6 +75,208 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /v1/admin/overview:
+    get:
+      operationId: adminOverview
+      tags: [admin]
+      summary: The platform at a glance
+      description: |
+        Customers registered, verified (KYC approved) and not, and every salary confirmed
+        by the payment provider, in kobo.
+      security: [{ accessToken: [] }]
+      responses:
+        "200":
+          description: The figures.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminOverview" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/AdminOnly" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/admin/users:
+    get:
+      operationId: adminListUsers
+      tags: [admin]
+      summary: Find users
+      description: |
+        Customers, newest first, at most 200. `search` matches part of an email or a name.
+        `eligible_for_pay_in` is true only with approved KYC and an open salary account.
+      security: [{ accessToken: [] }]
+      parameters:
+        - name: search
+          in: query
+          required: false
+          schema: { type: string, maxLength: 200 }
+      responses:
+        "200":
+          description: The users.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminUsers" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/AdminOnly" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "422": { $ref: "#/components/responses/InvalidFields" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/admin/users/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The user's id.
+        schema: { type: string, format: uuid }
+    get:
+      operationId: adminGetUser
+      tags: [admin]
+      summary: Everything about one user
+      description: |
+        Profile and status, KYC (ID number masked), salary account, salary payments,
+        wallets, beneficiaries (account numbers masked), split rules and split history,
+        exactly as the user sees them. Recorded in the audit trail as `admin_viewed_user`.
+      security: [{ accessToken: [] }]
+      responses:
+        "200":
+          description: The user.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminUserDetail" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/AdminOnly" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/admin/users/{id}/test-payment:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The user's id.
+        schema: { type: string, format: uuid }
+    post:
+      operationId: adminTestPayment
+      tags: [admin]
+      summary: Pay a test salary into a user's account
+      description: |
+        Sandbox only; elsewhere this is `404`. Only for a user with approved KYC and an open
+        salary account (`409 not_eligible` otherwise). Like the user's own test pay-in, it
+        answers at once with a `pending` payment; it counts only once the provider confirms
+        it, and is then split by the user's active rules. Recorded in the audit trail as
+        `admin_test_payment`.
+      security: [{ accessToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TestSalaryPayment" }
+            example:
+              amount_kobo: 25000000
+      responses:
+        "202":
+          description: Asked for. It's `pending` until the provider confirms it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SalaryPayment" }
+        "400": { $ref: "#/components/responses/InvalidBody" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/AdminOnly" }
+        "404":
+          description: "No such user, or test payments are switched off here. Code: `not_found`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: "The user needs approved KYC and a salary account first. Code: `not_eligible`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/InvalidFields" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/admin/split-runs/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The run's id.
+        schema: { type: string, format: uuid }
+    get:
+      operationId: adminGetSplitRun
+      tags: [admin]
+      summary: Any user's split, step by step
+      security: [{ accessToken: [] }]
+      responses:
+        "200":
+          description: The run.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SplitRunDetail" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/AdminOnly" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/admin/salary-payments:
+    get:
+      operationId: adminListSalaryPayments
+      tags: [admin]
+      summary: Salary payments across the platform
+      description: The latest 200, newest first, optionally only one status.
+      security: [{ accessToken: [] }]
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema: { type: string, enum: [pending, received, failed] }
+      responses:
+        "200":
+          description: The payments.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlatformSalaryPayments" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/AdminOnly" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "422": { $ref: "#/components/responses/InvalidFields" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/admin/audit:
+    get:
+      operationId: adminAudit
+      tags: [admin]
+      summary: The audit trail across all users
+      description: |
+        The latest 200 security and admin events, newest first: who did what, to whose
+        account, from where. `event` keeps one kind; `email` matches part of the address
+        of the account it was about. Events about an address with no account show it masked.
+      security: [{ accessToken: [] }]
+      parameters:
+        - name: event
+          in: query
+          required: false
+          schema: { type: string }
+        - name: email
+          in: query
+          required: false
+          schema: { type: string, maxLength: 254 }
+      responses:
+        "200":
+          description: The events.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminAudit" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/AdminOnly" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "422": { $ref: "#/components/responses/InvalidFields" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/auth/sign-up:
     post:
       operationId: signUp
@@ -362,6 +570,30 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/me/activity:
+    get:
+      operationId: getAccountActivity
+      tags: [users]
+      summary: Your account's security activity
+      description: |
+        The latest 50 things that happened on your account, newest first, from the
+        append-only audit trail: sign-up, email verification, log-ins (and failed
+        attempts), lockouts, sessions starting and ending, password resets, and a stolen
+        refresh token being caught. Only your own; nothing here can be changed.
+
+        `ip` and `user_agent` are where the request came from, when known. Passwords,
+        codes and tokens are never recorded.
+      security: [{ accessToken: [] }]
+      responses:
+        "200":
+          description: Your activity.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountActivity" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "500": { $ref: "#/components/responses/Internal" }
@@ -1501,6 +1733,11 @@ components:
     accessToken: { type: http, scheme: bearer, bearerFormat: JWT }
     refreshCookie: { type: apiKey, in: cookie, name: paysplit_refresh }
   responses:
+    AdminOnly:
+      description: "Only administrators may use this. Code: `admin_only`."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     Unauthenticated:
       description: "Not logged in, or not any more. Code: `unauthenticated`."
       headers:
@@ -1626,7 +1863,7 @@ components:
     Me:
       type: object
       additionalProperties: false
-      required: [id, email, first_name, last_name, country, phone]
+      required: [id, email, first_name, last_name, country, phone, role]
       properties:
         id: { type: string, format: uuid }
         email: { type: string }
@@ -1634,6 +1871,10 @@ components:
         last_name: { type: string }
         country: { type: [string, "null"], description: "Two letters, such as NG. Null until filled in." }
         phone: { type: [string, "null"], description: "International, such as +2348012345678. Null until filled in." }
+        role:
+          type: string
+          enum: [user, admin]
+          description: "`admin` may use the `/v1/admin` endpoints. Nobody can change it through the API."
     ResendCode:
       type: object
       additionalProperties: false
@@ -2101,6 +2342,138 @@ components:
           description: |
             The new one. Same rules as signing up: at least 12 characters unless the server
             is set differently, and not the email's name or a common password.
+    AccountActivity:
+      type: object
+      additionalProperties: false
+      required: [events]
+      properties:
+        events:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [event, outcome, reason, ip, user_agent, created_at]
+            properties:
+              event:
+                type: string
+                enum:
+                  - registration_started
+                  - verification_sent
+                  - email_verified
+                  - login_success
+                  - login_failure
+                  - lockout
+                  - session_created
+                  - session_revoked
+                  - logout
+                  - logout_all
+                  - refresh_reuse_detected
+                  - password_changed
+                  - password_reset_requested
+                  - password_reset_completed
+                  - user_status_changed
+                  - admin_viewed_user
+                  - admin_test_payment
+              outcome: { type: string, enum: [success, failure, denied] }
+              reason: { type: [string, "null"], description: Why it failed or ended, when there's a reason. }
+              ip: { type: [string, "null"] }
+              user_agent: { type: [string, "null"], description: The browser or app, as it described itself. }
+              created_at: { type: string, format: date-time }
+    AdminOverview:
+      type: object
+      additionalProperties: false
+      required: [users, verified, unverified, salary_received_kobo]
+      properties:
+        users: { type: integer, minimum: 0 }
+        verified: { type: integer, minimum: 0, description: KYC approved. }
+        unverified: { type: integer, minimum: 0 }
+        salary_received_kobo: { type: integer, minimum: 0, description: Every salary confirmed by the provider. }
+    AdminUser:
+      type: object
+      additionalProperties: false
+      required:
+        [id, email, first_name, last_name, status, kyc_status, has_salary_account,
+         eligible_for_pay_in, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string }
+        first_name: { type: string }
+        last_name: { type: string }
+        status: { type: string, enum: [pending, active, suspended] }
+        kyc_status: { type: string, enum: [not_started, in_progress, action_required, approved, rejected] }
+        has_salary_account: { type: boolean }
+        eligible_for_pay_in: { type: boolean, description: KYC approved and a salary account open. }
+        created_at: { type: string, format: date-time }
+    AdminUsers:
+      type: object
+      additionalProperties: false
+      required: [users]
+      properties:
+        users: { type: array, items: { $ref: "#/components/schemas/AdminUser" } }
+    AdminUserDetail:
+      type: object
+      additionalProperties: false
+      required:
+        [user, verification, salary_account, salary_payments, wallets, beneficiaries,
+         split_rules, split_runs]
+      properties:
+        user: { $ref: "#/components/schemas/AdminUser" }
+        verification: { $ref: "#/components/schemas/Verification" }
+        salary_account:
+          oneOf:
+            - { $ref: "#/components/schemas/SalaryAccount" }
+            - { type: "null" }
+        salary_payments: { type: array, items: { $ref: "#/components/schemas/SalaryPayment" } }
+        wallets: { type: array, items: { $ref: "#/components/schemas/Wallet" } }
+        beneficiaries: { type: array, items: { $ref: "#/components/schemas/Beneficiary" } }
+        split_rules: { type: array, items: { $ref: "#/components/schemas/SplitRule" } }
+        split_runs: { type: array, items: { $ref: "#/components/schemas/SplitRun" } }
+    PlatformSalaryPayments:
+      type: object
+      additionalProperties: false
+      required: [salary_payments]
+      properties:
+        salary_payments:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              [id, user_id, email, status, requested_kobo, amount_kobo, fee_kobo,
+               provider_reference, created_at]
+            properties:
+              id: { type: string, format: uuid }
+              user_id: { type: string, format: uuid }
+              email: { type: string }
+              status: { type: string, enum: [pending, received, failed] }
+              requested_kobo: { type: integer, minimum: 1 }
+              amount_kobo: { type: [integer, "null"], minimum: 1 }
+              fee_kobo: { type: [integer, "null"], minimum: 0, description: What the provider kept; our cost. }
+              provider_reference: { type: [string, "null"] }
+              created_at: { type: string, format: date-time }
+    AdminAudit:
+      type: object
+      additionalProperties: false
+      required: [events]
+      properties:
+        events:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              [event, outcome, reason, actor_type, actor_email, subject_email, ip, user_agent,
+               created_at]
+            properties:
+              event: { type: string }
+              outcome: { type: string, enum: [success, failure, denied] }
+              reason: { type: [string, "null"] }
+              actor_type: { type: string, enum: [user, admin, system, anonymous] }
+              actor_email: { type: [string, "null"], description: The user or admin who did it. }
+              subject_email: { type: [string, "null"], description: Whose account it was about; masked when there's no account. }
+              ip: { type: [string, "null"] }
+              user_agent: { type: [string, "null"] }
+              created_at: { type: string, format: date-time }
     Contact:
       type: object
       additionalProperties: false
@@ -2245,6 +2618,8 @@ components:
                 - balance_changed
                 - not_enough_money
                 - request_reused
+                - admin_only
+                - not_eligible
                 - rule_not_active
                 - limit_reached
                 - locked

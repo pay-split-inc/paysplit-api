@@ -16,6 +16,14 @@ Without `just`: `docker compose up -d --wait`, then `cargo run -p api`. Migratio
 
 **For the sandbox demo also set:** `TEST_PAYMENTS=true` (lets users ask the test bank for a salary) and `FLW_TRANSFER_REFERENCE_SUFFIX=_PMCK` (sandbox transfers succeed without a funded balance). Never set either with live keys.
 
+## Making an administrator
+There's no sign-up for admins. Sign up and verify an ordinary account, then run, with `DATABASE_URL` set to the owner's connection:
+```sh
+cargo run -p api -- make-admin someone@example.com     # locally
+api make-admin someone@example.com                    # in the built image
+```
+On a host without a shell, the same can be done in the database console: `UPDATE users SET role = 'admin' WHERE email = '…' AND status = 'active';`. The admin area is at `/admin`; an **Admin** link appears in the header for administrators.
+
 ## The web app (`paysplit-web`)
 ```sh
 pnpm install

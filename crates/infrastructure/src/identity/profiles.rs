@@ -1,6 +1,9 @@
 use application::{
     Unavailable,
-    identity::profile::{Profile, Profiles},
+    identity::{
+        activity::{AccountEvent, Activity},
+        profile::{Profile, Profiles},
+    },
 };
 use domain::identity::{Country, Phone, UserId};
 
@@ -49,5 +52,45 @@ impl Profiles for PostgresProfiles {
             .await
             .map_err(Unavailable::new)?;
         tx.commit().await.map_err(Unavailable::new)
+    }
+}
+/// How many events a user sees.
+const RECENT: i64 = 50;
+
+type EventRow = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    time::OffsetDateTime,
+);
+
+impl Activity for PostgresProfiles {
+    async fn recent(&self, user: UserId) -> Result<Vec<AccountEvent>, Unavailable> {
+        let mut tx = self.0.begin(user).await.map_err(Unavailable::new)?;
+        // Row-level security already limits this login to the user's own events; the
+        // filter says so too.
+        let rows: Vec<EventRow> = sqlx::query_as(
+            "SELECT event_type, outcome, reason, host(ip), user_agent, created_at
+             FROM auth_events WHERE subject_user_id = $1
+             ORDER BY created_at DESC, id LIMIT $2",
+        )
+        .bind(user.0)
+        .bind(RECENT)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(Unavailable::new)?;
+        Ok(rows
+            .into_iter()
+            .map(|(kind, outcome, reason, ip, user_agent, at)| AccountEvent {
+                kind,
+                outcome,
+                reason,
+                ip,
+                user_agent,
+                at,
+            })
+            .collect())
     }
 }

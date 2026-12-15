@@ -54,6 +54,10 @@ pub enum ApiError {
     BalanceChanged,
     #[error("there's less money there than that")]
     NotEnoughMoney,
+    #[error("only an administrator may do that")]
+    AdminOnly,
+    #[error("the user can't be paid in yet")]
+    NotEligible,
     #[error("the request id was already used for something else")]
     RequestReused,
     #[error("the split rule isn't active")]
@@ -138,6 +142,8 @@ enum ErrorCode {
     BalanceChanged,
     NotEnoughMoney,
     RequestReused,
+    AdminOnly,
+    NotEligible,
     RuleNotActive,
     LimitReached,
     IncorrectDetails,
@@ -247,6 +253,16 @@ impl ApiError {
                 StatusCode::CONFLICT,
                 ErrorCode::BalanceChanged,
                 "Your salary account's balance changed. Look at the preview again.",
+            ),
+            Self::AdminOnly => (
+                StatusCode::FORBIDDEN,
+                ErrorCode::AdminOnly,
+                "Only an administrator can do that.",
+            ),
+            Self::NotEligible => (
+                StatusCode::CONFLICT,
+                ErrorCode::NotEligible,
+                "This user needs approved KYC and a salary account first.",
             ),
             Self::NotEnoughMoney => (
                 StatusCode::CONFLICT,

@@ -7,8 +7,7 @@ The brief says a smaller, correct slice beats a larger, broken one. When time fo
 ## Not built
 | Feature | Why it was left out | What it would take |
 |---|---|---|
-| Admin login and screens | Every user-facing money path came first; admin is a separate set of routes and permissions | Admin role, its own login, read-only views over the existing tables |
-| Audit-log screen | Events are already recorded (append-only `auth_events`); only the screen is missing | One read endpoint and a table view |
+| Admin profile editing, managing admins from the UI, suspending users | The admin area covers what's needed to run and inspect the platform; admins change their password through the normal reset, and are made with a command | An admin settings page; endpoints to change roles and statuses, each audited |
 | Notification preferences | Notifications are about money moving, which users should see; opting out is optional per the PRD | A preferences table, checked before the email job sends |
 | Flutterwave webhook | Polling already confirms every pay-in and transfer; a webhook would only trigger the same check sooner | An endpoint that verifies Flutterwave's signature, then queues the existing check |
 | Analytics page | Not core to splitting a salary | Reports over the ledger |
@@ -28,7 +27,7 @@ The brief says a smaller, correct slice beats a larger, broken one. When time fo
 
 ## What we'd do next
 1. The Flutterwave webhook, to react to pay-ins in seconds.
-2. Admin screens and the audit-log view.
+2. Admin settings, managing admins in the UI, and suspending users.
 3. Notification preferences, and SMS for transfers.
 4. Dedicated IPs and a production Flutterwave account behind a licensed partner.
 5. Balance snapshots and pagination for long histories.

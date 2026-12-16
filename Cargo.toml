@@ -101,3 +101,8 @@ blake2.opt-level = 3
 [profile.release]
 lto = "thin"
 strip = true
+
+[profile.dev]
+debug = "line-tables-only" # Cuts debug symbol size by ~50-70% while keeping stack traces
+incremental = false        # Stops the target/debug/incremental folder from ballooning to 50GB+
+

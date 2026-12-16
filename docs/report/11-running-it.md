@@ -54,3 +54,10 @@ The API suite takes several minutes: each database test gets a fresh database.
 | Flutterwave | Dashboard | Turn on "Transfer via API" and the IP allowlist |
 
 Merging `staging` into `main` deploys both apps.
+
+## KYC Free SandBox Credentials
+| NIN | BVN | Phone Number | Flutterwave Test Mode Account Number
+|---| --- | --- | --- |
+| 70123456789 | 22222222222 | 09011111111 | 0690000031 (Access Bank) -> For Beneficiary |
+
+Use these credentials for the KYC check. The application runs on a sandbox that accepts only these credentials.
